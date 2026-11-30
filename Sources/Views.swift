@@ -1,0 +1,102 @@
+import SwiftUI
+import UIKit
+
+private let ink = Color(red: 0.15, green: 0.23, blue: 0.20)
+private let accent = Color(red: 0.20, green: 0.40, blue: 0.33)
+private let paper = Color(red: 0.96, green: 0.96, blue: 0.93)
+struct HomeView: View {
+    @EnvironmentObject var store: ReminderStore
+    @State private var draft: Reminder?
+    @State private var showAdd = false
+    @State private var showSettings = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    HStack { Text("Не забыла?").font(.system(size: 38, weight: .semibold, design: .rounded)).foregroundStyle(ink); Spacer(); Button { showSettings = true } label: { Image(systemName: "ellipsis.circle").font(.title2).foregroundStyle(accent) }.accessibilityLabel("Настройки") }
+                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(.secondary)
+                    Text("Всё важное — под рукой.").font(.title3).foregroundStyle(ink)
+                    if let warning = store.warning { Text(warning).font(.footnote).foregroundStyle(.orange) }
+                    if store.reminders.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) { Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(accent); Text("Пока ничего не запланировано").font(.title2.bold()); Text("Добавь первое напоминание. Остальное запомним здесь.").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).padding(24).background(.white, in: RoundedRectangle(cornerRadius: 24))
+                    } else {
+                        Text("Мои напоминания").font(.headline).foregroundStyle(ink)
+                        TimelineView(.periodic(from: .now, by: 30)) { _ in
+                            VStack(spacing: 12) {
+                                ForEach(store.reminders.sorted { sortDate($0) < sortDate($1) }) { r in reminderCard(r) }
+                            }
+                        }
+                    }
+                }.padding(24)
+            }.background(paper.ignoresSafeArea()).safeAreaInset(edge: .bottom) {
+                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus").font(.headline).frame(maxWidth: .infinity).padding(18).foregroundStyle(.white).background(accent, in: RoundedRectangle(cornerRadius: 20)) }.padding(.horizontal, 24).padding(.bottom, 8).background(paper)
+            }.toolbar(.hidden, for: .navigationBar)
+        }.preferredColorScheme(.light)
+        .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
+        .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section("Уведомления") { Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(.footnote) }; Section("О версии") { Text("Пробная версия 0.1. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+    }
+    private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
+    private func reminderCard(_ r: Reminder) -> some View {
+        let due = store.activeDue(r), next = store.nextDue(r)
+        let today = r.completed.values.filter { Calendar.current.isDateInToday($0) }.max()
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .top) {
+                Image(systemName: r.medication ? "pill" : "checklist").font(.title3).foregroundStyle(accent).frame(width: 44,height: 44).background(paper, in: RoundedRectangle(cornerRadius: 14))
+                VStack(alignment: .leading, spacing: 5) { Text(r.title).font(.headline).foregroundStyle(ink); Text(r.summary).font(.subheadline).foregroundStyle(.secondary) }
+                Spacer(); Button { draft = r } label: { Image(systemName: "ellipsis").padding(8).foregroundStyle(accent) }.accessibilityLabel("Редактировать")
+            }
+            if !r.enabled { Text("Отключено").foregroundStyle(.secondary) }
+            else {
+                if let today { Label("Сегодня · отмечено в \(today.formatted(date: .omitted, time: .shortened))", systemImage: "checkmark.circle.fill").font(.subheadline).foregroundStyle(accent) }
+                if r.medication && r.rule != .once {
+                    let cal = Calendar.current
+                    if let yesterday = cal.date(byAdding: .day, value: -1, to: Date()) {
+                        let start = cal.startOfDay(for: yesterday), end = cal.startOfDay(for: Date()).addingTimeInterval(-1)
+                        let dates = r.occurrences(from: start, through: end)
+                        if !dates.isEmpty { let mark = dates.compactMap { r.completed[r.key($0)] }.last; Text(mark.map { "Вчера · отмечено в \($0.formatted(date: .omitted, time: .shortened))" } ?? "Вчера — нет отметки").font(.caption).foregroundStyle(.secondary) }
+                    }
+                }
+                if let due {
+                    if let s = r.snoozed[r.key(due)], s > Date() { Text("Отложено до \(s.formatted(date: .omitted, time: .shortened))").font(.subheadline).foregroundStyle(accent) }
+                    else { Text("Ожидает отметки · \(due.formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(accent) }
+                    HStack { Button { Task { await store.mark(r.id, due: due, snooze: false) } } label: { Text(r.medication ? "Приняла" : "Готово").frame(maxWidth: .infinity).padding(10).background(accent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white) }; Button { Task { await store.mark(r.id, due: due, snooze: true) } } label: { Text("Через 10 минут").frame(maxWidth: .infinity).padding(10).background(paper, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(accent) } }.font(.subheadline.weight(.semibold)).buttonStyle(.plain)
+                }
+                if let next { Text("Следующее: \(next.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary) }
+                if due == nil && next == nil && !r.completed.isEmpty { Text("Выполнено").font(.caption).foregroundStyle(accent) }
+            }
+        }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+struct ReminderEditor: View {
+    @EnvironmentObject var store: ReminderStore
+    @Environment(\.dismiss) var dismiss
+    @State var reminder: Reminder
+    var editing = false
+    @State private var confirmDelete = false
+    @State private var custom = false
+    init(reminder: Reminder, editing: Bool = false) { _reminder = State(initialValue: reminder); self.editing = editing }
+    var valid: Bool { !reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (reminder.rule != .selected || !reminder.weekdays.isEmpty) }
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("О чём напомнить?") { TextField("Например, принять таблетку", text: $reminder.title, axis: .vertical).lineLimit(2...5); Toggle("Это таблетка", isOn: $reminder.medication); Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0)).font(.footnote).foregroundStyle(.secondary) } }
+                Section("Когда") {
+                    DatePicker("Дата и время", selection: $reminder.start, displayedComponents: [.date,.hourAndMinute])
+                    Picker("Повтор", selection: $reminder.rule) { ForEach(RepeatRule.allCases) { Text($0.label).tag($0) } }
+                    if reminder.rule == .selected { ForEach(Reminder.dayOrder, id: \.self) { d in Toggle(Reminder.names[d] ?? "", isOn: Binding(get: { reminder.weekdays.contains(d) }, set: { v in if v { if !reminder.weekdays.contains(d) { reminder.weekdays.append(d) } } else { reminder.weekdays.removeAll { $0 == d } } })) } }
+                    if reminder.rule == .days || reminder.rule == .weeks { Stepper("Каждые \(reminder.interval) \(reminder.rule == .days ? "дн." : "нед.")", value: $reminder.interval, in: 1...52) }
+                    if !reminder.days.isEmpty {
+                        DisclosureGroup("Разное время по дням", isExpanded: $custom) {
+                            ForEach(reminder.days, id: \.self) { d in DatePicker(Reminder.names[d] ?? "", selection: Binding(get: { (reminder.customTimes[d] ?? ClockTime(reminder.start)).date() }, set: { reminder.customTimes[d] = ClockTime($0) }), displayedComponents: .hourAndMinute) }
+                            Button("Одинаковое время") { reminder.customTimes = [:] }
+                        }
+                    }
+                    Text(reminder.summary).font(.subheadline.weight(.medium)).foregroundStyle(accent)
+                    if reminder.rule == .monthly { Text("Если такого числа в месяце нет, этот месяц пропускается.").font(.caption).foregroundStyle(.secondary) }
+                }
+                if editing { Section { Toggle("Напоминание включено", isOn: $reminder.enabled); Button("Удалить напоминание", role: .destructive) { confirmDelete = true } } }
+            }.tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; store.upsert(reminder); dismiss() }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
+        }.onAppear { custom = !reminder.customTimes.isEmpty }
+    }
+}
