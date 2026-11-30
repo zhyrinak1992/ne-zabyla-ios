@@ -25,3 +25,18 @@ let next = other.occurrences(from: dt(26,0), through: dt(30,23).addingTimeInterv
 check(next.first == other.start.addingTimeInterval(14*86400), "Two-week Wednesday cadence")
 check(first.count <= 60 && Set(first.map(\.id)).count == first.count, "Queue cap and unique identifiers")
 check(r.summary == "По будням в 08:00, по выходным в 10:30", "Russian summary")
+
+var crowded = Reminder(); crowded.title = "Ежедневные дела"; crowded.start = dt(1,8); crowded.rule = .daily
+var payment = Reminder(); payment.title = "Оплатить сплит"; payment.start = dt(27,8)
+let busy = Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c)
+check(busy.filter { $0.reminderID == payment.id }.count >= 8, "One overdue task cannot consume all retry slots")
+check(busy.contains { $0.reminderID == r.id && $0.fire == dt(29,10,30) }, "Protect multiple future medication dates")
+let tiny = Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c, limit: 3)
+check(Set(tiny.map(\.reminderID)).count == 3, "Reserve first alert for each task before retries")
+check(Planner.plan([r], now: dt(27,7,59), calendar: c, limit: 0).isEmpty, "Zero capacity")
+check(Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c, limit: 100).count <= 60, "Hard capacity limit")
+check(busy.map(\.id) == Planner.plan([r,payment,crowded], now: dt(27,7,59), calendar: c).map(\.id), "Deterministic independent of input order")
+payment.enabled = false
+check(!Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c).contains { $0.reminderID == payment.id }, "Disabled task has no requests")
+var old = Reminder(); old.title = "Старое дело"; old.start = dt(1,8).addingTimeInterval(-400*86400); old.rule = .once
+check(Planner.plan([old], now: dt(27,7,59), calendar: c).contains { $0.reminderID == old.id }, "Old one-time task remains open")

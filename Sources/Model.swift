@@ -91,38 +91,77 @@ struct PlannedNotice: Equatable {
     var id: String { "\(reminderID.uuidString)|\(Int(occurrence.timeIntervalSince1970.rounded()))|\(Int(fire.timeIntervalSince1970.rounded()))" }
 }
 struct Planner {
-    // Finite offline batch. Reserve one upcoming occurrence per task first, then fill by time.
+    // Finite offline batch; allocate across tasks before spending slots on retries.
     static func plan(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current, limit: Int = 60) -> [PlannedNotice] {
-        let past = c.date(byAdding: .day, value: -366, to: now) ?? now
+        let capacity = min(60, max(0, limit))
+        guard capacity > 0 else { return [] }
         let future = c.date(byAdding: .day, value: 366, to: now) ?? now
-        var all: [PlannedNotice] = []; var reserved: [PlannedNotice] = []
-        for r in reminders where r.enabled {
-            let from = r.rule == .once ? r.start : min(r.start.addingTimeInterval(-86400), past)
+        func earlier(_ a: PlannedNotice, _ b: PlannedNotice) -> Bool {
+            a.fire == b.fire ? a.id < b.id : a.fire < b.fire
+        }
+        var queues: [[PlannedNotice]] = []
+        var upcoming: [[PlannedNotice]] = []
+        for r in reminders.filter(\.enabled).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+            let from = r.rule == .once ? r.start : c.startOfDay(for: r.start)
             let dates = r.occurrences(from: from, through: future, calendar: c)
-            var candidates: [PlannedNotice] = []
-            for (i,due) in dates.enumerated() {
-                let k = r.key(due)
-                if r.completed[k] != nil { continue }
-                let next = i+1 < dates.count ? dates[i+1] : nil
+            var chains: [[PlannedNotice]] = []
+            var starts: [PlannedNotice] = []
+            for (i, due) in dates.enumerated() {
+                let key = r.key(due)
+                if r.completed[key] != nil { continue }
+                let next = i + 1 < dates.count ? dates[i+1] : nil
                 if r.medication, let next, next <= now { continue }
-                let anchor = r.snoozed[k] ?? due
+                let anchor = r.snoozed[key] ?? due
                 let elapsed = max(0, now.timeIntervalSince(anchor))
                 let first = anchor > now ? 0 : Int(floor(elapsed / 600)) + 1
-                // Allocate bounded chains, then globally limit pending requests.
-                for n in first..<(first+24) {
-                    let fire = anchor.addingTimeInterval(Double(n)*600)
+                var chain: [PlannedNotice] = []
+                for n in first..<(first + 24) {
+                    let fire = anchor.addingTimeInterval(Double(n) * 600)
                     if r.medication, let next, fire >= next { break }
-                    if fire > now { candidates.append(PlannedNotice(reminderID: r.id, occurrence: due, fire: fire, index: n + (r.snoozed[k] == nil ? 0 : 1))) }
+                    guard fire > now else { continue }
+                    chain.append(PlannedNotice(reminderID: r.id, occurrence: due, fire: fire, index: n + (r.snoozed[key] == nil ? 0 : 1)))
+                }
+                if let firstNotice = chain.first {
+                    chains.append(chain)
+                    if due > now && firstNotice.fire == due { starts.append(firstNotice) }
                 }
             }
-            candidates.sort { $0.fire < $1.fire }
-            if let first = candidates.first { reserved.append(first) }
-            if let firstFuture = candidates.first(where: { $0.occurrence > now && $0.fire == $0.occurrence }), !reserved.contains(firstFuture) { reserved.append(firstFuture) }
-            all.append(contentsOf: candidates)
+            // Interleave occurrence chains with the same fire time, and prefer
+            // the earliest deadline for the first slot of each task.
+            let candidates = chains.flatMap { $0 }.sorted(by: earlier)
+            if !candidates.isEmpty {
+                queues.append(candidates)
+                upcoming.append(Array(starts.sorted(by: earlier).prefix(3)))
+            }
         }
-        reserved.sort { $0.fire < $1.fire }; all.sort { $0.fire < $1.fire }
-        var chosen: [PlannedNotice] = []; var seen = Set<String>()
-        for n in reserved + all where chosen.count < limit { if seen.insert(n.id).inserted { chosen.append(n) } }
-        return chosen.sorted { $0.fire < $1.fire }
+        var chosen: [PlannedNotice] = []
+        var seen = Set<String>()
+        func add(_ n: PlannedNotice) {
+            guard chosen.count < capacity, seen.insert(n.id).inserted else { return }
+            chosen.append(n)
+        }
+        // Every task gets its earliest alert before any task gets a second slot.
+        for n in queues.compactMap({ $0.first }).sorted(by: earlier) { add(n) }
+        // Protect up to three upcoming regular dates per task, in rounds.
+        // On overload, earlier dates win within each round.
+        for rank in 0..<3 {
+            for n in upcoming.compactMap({ $0.count > rank ? $0[rank] : nil }).sorted(by: earlier) { add(n) }
+        }
+        // Share remaining retry slots across tasks, instead of letting one
+        // overdue task exhaust the queue. Skip already reserved identifiers.
+        var positions = Array(repeating: 0, count: queues.count)
+        while chosen.count < capacity {
+            var round: [PlannedNotice] = []
+            for i in queues.indices {
+                while positions[i] < queues[i].count && seen.contains(queues[i][positions[i]].id) { positions[i] += 1 }
+                if positions[i] < queues[i].count {
+                    round.append(queues[i][positions[i]])
+                    positions[i] += 1
+                }
+            }
+            if round.isEmpty { break }
+            for n in round.sorted(by: earlier) { add(n) }
+        }
+        return chosen.sorted(by: earlier)
     }
 }
