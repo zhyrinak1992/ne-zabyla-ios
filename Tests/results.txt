@@ -1,3 +1,7 @@
+v0.3 — Swift domain tests
+Verified source blobs: Model.swift 7febd87b4ed06109fcbfdd2a3487ef6e83dcd35f; main.swift ef0e73f22718ed1a4b847202a113dce6ad6a38a8
+Command: swiftc Sources/Model.swift Tests/main.swift -o /tmp/nez-v03-test && TZ=UTC /tmp/nez-v03-test
+Executed on Linux; not an iOS build or device test.
 PASS: Friday 08:00
 PASS: Ignored alert -> 08:10
 PASS: Saturday 10:30 reserved
@@ -10,3 +14,23 @@ PASS: New medication occurrence active
 PASS: Two-week Wednesday cadence
 PASS: Queue cap and unique identifiers
 PASS: Russian summary
+PASS: One overdue task cannot consume all retry slots
+PASS: Protect multiple future medication dates
+PASS: Reserve first alert for each task before retries
+PASS: Zero capacity
+PASS: Hard capacity limit
+PASS: Deterministic independent of input order
+PASS: Disabled task has no requests
+PASS: Old one-time task remains open
+PASS: Accept snooze from current notification
+PASS: Snooze anchored to tap
+PASS: Reject stale duplicate snooze
+PASS: Complete exact occurrence
+PASS: Completion idempotent
+PASS: Original completion time preserved
+PASS: Reject yesterday medication after today's dose
+PASS: Only current medication is open
+PASS: Ordinary overdue dates stay separate
+PASS: Ordinary old occurrence can be marked
+PASS: Completing old occurrence keeps current open
+31/31 passed.
