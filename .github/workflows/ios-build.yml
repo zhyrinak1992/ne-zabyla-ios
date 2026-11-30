@@ -115,6 +115,34 @@ jobs:
           lipo -archs "$app/NeZabyla" | grep -w arm64
           test -f "$app/Assets.car"
           echo "Device compilation succeeded; signing and real-device tests still required." >> "$GITHUB_STEP_SUMMARY"
+      - name: Package IPA for AltStore Classic (unsigned)
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Debug-iphoneos/NeZabyla.app"
+          stage="$RUNNER_TEMP/nezabyla-ipa"
+          mkdir -p "$stage/Payload"
+          ditto "$app" "$stage/Payload/NeZabyla.app"
+          (cd "$stage" && /usr/bin/zip -qry "$RUNNER_TEMP/NeZabyla.ipa" Payload)
+          python3 - "$RUNNER_TEMP/NeZabyla.ipa" <<'PY'
+          import sys, zipfile, plistlib
+          with zipfile.ZipFile(sys.argv[1]) as ipa:
+              assert ipa.testzip() is None
+              root = "Payload/NeZabyla.app/"
+              info = plistlib.loads(ipa.read(root + "Info.plist"))
+              assert "iPhoneOS" in info.get("CFBundleSupportedPlatforms", [])
+              assert root + info["CFBundleExecutable"] in ipa.namelist()
+              assert root + "Assets.car" in ipa.namelist()
+              print("IPA structure verified; AltStore signing and device test still required.")
+          PY
+          shasum -a 256 "$RUNNER_TEMP/NeZabyla.ipa" | awk '{print $1 "  NeZabyla.ipa"}' > "$RUNNER_TEMP/NeZabyla.ipa.sha256"
+      - name: Upload AltStore IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeZabyla-AltStore-IPA
+          path: |
+            ${{ runner.temp }}/NeZabyla.ipa
+            ${{ runner.temp }}/NeZabyla.ipa.sha256
+          if-no-files-found: error
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
