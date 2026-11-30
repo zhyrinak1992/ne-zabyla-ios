@@ -106,10 +106,21 @@ jobs:
           name: NeZabyla-simulator
           path: ${{ runner.temp }}/NeZabyla-simulator.zip
           if-no-files-found: error
+      - name: Compile for physical iPhone (unsigned; not installable)
+        run: |
+          set -euo pipefail
+          xcodebuild -project NeZabyla.xcodeproj -scheme NeZabyla -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nezabyla-device" CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/xcodebuild-device.log"
+          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Debug-iphoneos/NeZabyla.app"
+          test -f "$app/NeZabyla"
+          lipo -archs "$app/NeZabyla" | grep -w arm64
+          test -f "$app/Assets.car"
+          echo "Device compilation succeeded; signing and real-device tests still required." >> "$GITHUB_STEP_SUMMARY"
       - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
-          path: ${{ runner.temp }}/xcodebuild.log
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            ${{ runner.temp }}/xcodebuild-device.log
           if-no-files-found: ignore
