@@ -34,7 +34,14 @@ struct HomeView: View {
         }.preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section("Уведомления") { Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(.footnote) }; Section("О версии") { Text("Пробная версия 0.2. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section("Уведомления") { Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(.footnote) }; Section("Очередь уведомлений") {
+            if let count = store.scheduledCount {
+                Text("Запланировано уведомлений: \(count) из 60")
+                if let last = store.lastScheduled { Text("Последнее в очереди: \(last.formatted(date: .abbreviated, time: .shortened))") }
+            } else { Text("Очередь ещё не проверена") }
+            Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(.footnote).foregroundStyle(.secondary)
+            Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
+        }; Section("О версии") { Text("Пробная версия 0.3. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func reminderCard(_ r: Reminder) -> some View {

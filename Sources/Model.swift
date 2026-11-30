@@ -75,6 +75,30 @@ struct Reminder: Codable, Identifiable {
         }
         return result
     }
+    // Only the most recent medication occurrence can be marked. Older
+    // ordinary occurrences remain independently open until completed.
+    func openOccurrences(at now: Date, calendar c: Calendar = .current) -> [Date] {
+        let dates = occurrences(from: c.startOfDay(for: start), through: now, calendar: c)
+        if medication { return dates.suffix(1).filter { completed[key($0)] == nil } }
+        return dates.filter { completed[key($0)] == nil }
+    }
+    @discardableResult
+    mutating func applyAction(due: Date, now: Date, snooze: Bool, sourceFire: Date? = nil, calendar c: Calendar = .current) -> Bool {
+        let k = key(due)
+        guard enabled, due <= now, completed[k] == nil,
+              occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
+        if medication, openOccurrences(at: now, calendar: c).last.map({ key($0) }) != k { return false }
+        if snooze {
+            // A second tap from an old delivered notification must not move
+            // an already-snoozed occurrence again. In-app actions are explicit.
+            if let sourceFire, let anchor = snoozed[k], sourceFire.addingTimeInterval(1) < anchor { return false }
+            snoozed[k] = now.addingTimeInterval(600)
+        } else {
+            completed[k] = now
+            snoozed.removeValue(forKey: k)
+        }
+        return true
+    }
     func body(at index: Int) -> String {
         if medication {
             if !vary { return index == 0 ? title : "\(title). Уже приняла?" }

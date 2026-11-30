@@ -40,3 +40,17 @@ payment.enabled = false
 check(!Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c).contains { $0.reminderID == payment.id }, "Disabled task has no requests")
 var old = Reminder(); old.title = "Старое дело"; old.start = dt(1,8).addingTimeInterval(-400*86400); old.rule = .once
 check(Planner.plan([old], now: dt(27,7,59), calendar: c).contains { $0.reminderID == old.id }, "Old one-time task remains open")
+
+var action = Reminder(); action.start = friday; action.rule = .daily; action.medication = true
+check(action.applyAction(due: friday, now: dt(27,8,11), snooze: true, sourceFire: dt(27,8,10), calendar: c), "Accept snooze from current notification")
+check(action.snoozed[action.key(friday)] == dt(27,8,21), "Snooze anchored to tap")
+check(!action.applyAction(due: friday, now: dt(27,8,12), snooze: true, sourceFire: dt(27,8,10), calendar: c), "Reject stale duplicate snooze")
+check(action.applyAction(due: friday, now: dt(27,8,22), snooze: false, calendar: c), "Complete exact occurrence")
+check(!action.applyAction(due: friday, now: dt(27,8,23), snooze: false, calendar: c), "Completion idempotent")
+check(action.completed[action.key(friday)] == dt(27,8,22), "Original completion time preserved")
+check(!action.applyAction(due: friday, now: dt(28,8,1), snooze: true, calendar: c), "Reject yesterday medication after today's dose")
+check(action.openOccurrences(at: dt(28,8,1), calendar: c) == [dt(28,8)], "Only current medication is open")
+var ordinary = action; ordinary.medication = false; ordinary.completed = [:]
+check(ordinary.openOccurrences(at: dt(28,8,1), calendar: c) == [friday, dt(28,8)], "Ordinary overdue dates stay separate")
+check(ordinary.applyAction(due: friday, now: dt(28,8,1), snooze: false, calendar: c), "Ordinary old occurrence can be marked")
+check(ordinary.openOccurrences(at: dt(28,8,1), calendar: c) == [dt(28,8)], "Completing old occurrence keeps current open")
