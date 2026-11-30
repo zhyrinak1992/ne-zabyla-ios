@@ -1,0 +1,12 @@
+PASS: Friday 08:00
+PASS: Ignored alert -> 08:10
+PASS: Saturday 10:30 reserved
+PASS: Snooze shifts ten minutes from tap, no earlier duplicate
+PASS: Done cancels only Friday
+PASS: Other reminder preserved
+PASS: Saturday unchanged
+PASS: Old medication occurrence expires
+PASS: New medication occurrence active
+PASS: Two-week Wednesday cadence
+PASS: Queue cap and unique identifiers
+PASS: Russian summary
