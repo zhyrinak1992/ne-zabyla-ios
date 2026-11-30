@@ -1,0 +1,91 @@
+name: iOS build and schedule tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          swift --version
+      - name: Verify branding assets
+        run: |
+          set -euo pipefail
+          icon=Sources/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+          sips -g pixelWidth -g pixelHeight -g hasAlpha "$icon"
+          python3 - <<'PY'
+          import json, pathlib, struct, zlib, xml.etree.ElementTree as ET
+          root = pathlib.Path("Sources/Assets.xcassets")
+          icon = root / "AppIcon.appiconset/AppIcon.png"
+          b = icon.read_bytes()
+          assert b[:8] == b"\x89PNG\r\n\x1a\n"
+          p, blocks = 8, []
+          while p < len(b):
+              n = struct.unpack_from(">I", b, p)[0]
+              kind, data = b[p+4:p+8], b[p+8:p+8+n]
+              assert zlib.crc32(kind + data) == struct.unpack_from(">I", b, p+8+n)[0]
+              if kind == b"IHDR":
+                  w, h, depth, color, *_ = struct.unpack(">IIBBBBB", data)
+                  assert (w, h) == (1024, 1024)
+                  assert color in (2, 3) and depth == 8
+              if kind == b"IDAT":
+                  blocks.append(data)
+              assert kind != b"tRNS", "AppIcon must be opaque"
+              p += n + 12
+          decoded = zlib.decompress(b"".join(blocks))
+          assert len(decoded) == 1024 * (1 + 1024 * (3 if color == 2 else 1))
+          for contents in root.rglob("Contents.json"):
+              for item in json.loads(contents.read_text()).get("images", []):
+                  if "filename" in item:
+                      assert (contents.parent / item["filename"]).is_file()
+          ET.parse("Sources/LaunchScreen.storyboard")
+          for svg in root.rglob("*.svg"):
+              ET.parse(svg)
+          print("Branding asset checks passed")
+          PY
+      - name: Run schedule tests
+        run: |
+          swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
+          TZ=UTC "$RUNNER_TEMP/nezabyla-tests"
+      - name: Build unsigned iPhone simulator app
+        run: |
+          set -o pipefail
+          xcodebuild -project NeZabyla.xcodeproj -target NeZabyla -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/nezabyla-build" build | tee "$RUNNER_TEMP/xcodebuild.log"
+      - name: Check packaged resources
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/nezabyla-build/Debug-iphonesimulator/NeZabyla.app"
+          test -d "$app"
+          test -f "$app/Assets.car"
+          test -d "$app/LaunchScreen.storyboardc" || test -d "$app/ru.lproj/LaunchScreen.storyboardc" || test -d "$app/Base.lproj/LaunchScreen.storyboardc"
+          /usr/libexec/PlistBuddy -c 'Print :UILaunchStoryboardName' "$app/Info.plist" | grep -Fx LaunchScreen
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/NeZabyla-simulator.zip"
+      - name: Upload simulator build
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeZabyla-simulator
+          path: ${{ runner.temp }}/NeZabyla-simulator.zip
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
