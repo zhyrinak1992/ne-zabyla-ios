@@ -76,6 +76,30 @@ jobs:
           test -d "$app/LaunchScreen.storyboardc" || test -d "$app/ru.lproj/LaunchScreen.storyboardc" || test -d "$app/Base.lproj/LaunchScreen.storyboardc"
           /usr/libexec/PlistBuddy -c 'Print :UILaunchStoryboardName' "$app/Info.plist" | grep -Fx LaunchScreen
           ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/NeZabyla-simulator.zip"
+      - name: Smoke test on iPhone simulator
+        run: |
+          set -euo pipefail
+          udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; candidates=[v for runtime,items in sorted(d.items(),reverse=True) if ".iOS-" in runtime for v in items if v.get("isAvailable") and v["name"].startswith("iPhone")]; assert candidates, "No available iPhone simulator"; print(candidates[0]["udid"])')"
+          echo "Simulator: $udid"
+          trap 'xcrun simctl shutdown "$udid" || true' EXIT
+          xcrun simctl bootstatus "$udid" -b
+          app="$RUNNER_TEMP/nezabyla-build/Debug-iphonesimulator/NeZabyla.app"
+          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
+          xcrun simctl install "$udid" "$app"
+          launch="$(xcrun simctl launch "$udid" "$bundle_id")"
+          echo "$launch"
+          pid="$(printf '%s\n' "$launch" | awk -F ': ' 'END {print $NF}')"
+          [[ "$pid" =~ ^[0-9]+$ ]]
+          sleep 3
+          kill -0 "$pid"
+          xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/NeZabyla-home.png"
+      - name: Upload simulator screenshot
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeZabyla-home
+          path: ${{ runner.temp }}/NeZabyla-home.png
+          if-no-files-found: ignore
       - name: Upload simulator build
         uses: actions/upload-artifact@v4
         with:
