@@ -3,7 +3,34 @@ import UIKit
 
 private let ink = Color(red: 39/255, green: 61/255, blue: 50/255)
 private let accent = Color(red: 67/255, green: 107/255, blue: 87/255)
-private let paper = Color(red: 245/255, green: 244/255, blue: 237/255)
+private let paper = Color(red: 245/255, green: 241/255, blue: 231/255)
+
+// Reuse the exact corner illustrations from the native launch screen.
+// A fixed backdrop, independent of scrolling and excluded from accessibility.
+private struct BrandBackground: View {
+    var body: some View {
+        GeometryReader { geo in
+            let topWidth = min(160.0, geo.size.width * 0.41)
+            let bottomWidth = min(270.0, geo.size.width * 0.69)
+            ZStack {
+                paper
+                Image("LaunchTop")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: topWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                Image("LaunchBottom")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: bottomWidth)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            }
+        }
+        .ignoresSafeArea(.container)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
 struct HomeView: View {
     @EnvironmentObject var store: ReminderStore
     @State private var draft: Reminder?
@@ -15,7 +42,7 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 22) {
                     HStack { Text("Не забыла?").font(.custom("HelveticaNeue-LightItalic", size: 38, relativeTo: .largeTitle)).foregroundStyle(ink); Spacer(); Button { showSettings = true } label: { Image(systemName: "ellipsis.circle").font(.title2).foregroundStyle(accent) }.accessibilityLabel("Настройки") }
                     Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(.secondary)
-                    Text("Всё важное — под рукой.").font(.title3).foregroundStyle(ink)
+                    Text("Ты живи. Я напомню.").font(.system(.title3, design: .default).weight(.light)).foregroundStyle(ink)
                     if let warning = store.warning { Text(warning).font(.footnote).foregroundStyle(.orange) }
                     if store.reminders.isEmpty {
                         VStack(alignment: .leading, spacing: 12) { Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(accent); Text("Пока ничего не запланировано").font(.title2.weight(.medium)); Text("Добавь первое напоминание. Остальное запомним здесь.").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).padding(24).background(.white, in: RoundedRectangle(cornerRadius: 24))
@@ -28,9 +55,10 @@ struct HomeView: View {
                         }
                     }
                 }.padding(24)
-            }.background(paper.ignoresSafeArea()).safeAreaInset(edge: .bottom) {
-                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus").font(.body.weight(.medium)).frame(maxWidth: .infinity).padding(18).foregroundStyle(.white).background(accent, in: RoundedRectangle(cornerRadius: 20)) }.padding(.horizontal, 24).padding(.bottom, 8).background(paper)
-            }.toolbar(.hidden, for: .navigationBar)
+            }.safeAreaInset(edge: .bottom) {
+                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus").font(.body.weight(.medium)).frame(maxWidth: .infinity).padding(18).foregroundStyle(.white).background(accent, in: RoundedRectangle(cornerRadius: 20)) }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 8)
+                    .background(paper.opacity(0.94))
+            }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
@@ -41,7 +69,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(.footnote).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.4. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.5. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func reminderCard(_ r: Reminder) -> some View {
@@ -108,7 +136,7 @@ struct ReminderEditor: View {
                     if reminder.rule == .monthly { Text("Если такого числа в месяце нет, этот месяц пропускается.").font(.caption).foregroundStyle(.secondary) }
                 }
                 if editing { Section { Toggle("Напоминание включено", isOn: $reminder.enabled); Button("Удалить напоминание", role: .destructive) { confirmDelete = true } } }
-            }.scrollContentBackground(.hidden).background(paper).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; store.upsert(reminder); dismiss() }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
+            }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; store.upsert(reminder); dismiss() }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
         }.onAppear { custom = !reminder.customTimes.isEmpty }
     }
 }
