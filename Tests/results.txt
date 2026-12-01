@@ -1,7 +1,10 @@
-v0.3 — Swift domain tests
-Verified source blobs: Model.swift 7febd87b4ed06109fcbfdd2a3487ef6e83dcd35f; main.swift ef0e73f22718ed1a4b847202a113dce6ad6a38a8
-Command: swiftc Sources/Model.swift Tests/main.swift -o /tmp/nez-v03-test && TZ=UTC /tmp/nez-v03-test
-Executed on Linux; not an iOS build or device test.
+v0.4 — verified Swift domain test run
+Model.swift blob: fa88855d95bb101d3fcc63ab1f6970c99b5d2a43
+Tests/main.swift blob: 999a6d31993833d8d8194f52c3666efbba64625c
+The two files were reconstructed from repository content and matched these Git blob hashes before execution.
+Swift 6.2.1, Linux x86_64.
+Command: swiftc Sources/Model.swift Tests/main.swift -o /tmp/nez-v04-check && TZ=UTC /tmp/nez-v04-check
+
 PASS: Friday 08:00
 PASS: Ignored alert -> 08:10
 PASS: Saturday 10:30 reserved
@@ -33,4 +36,21 @@ PASS: Only current medication is open
 PASS: Ordinary overdue dates stay separate
 PASS: Ordinary old occurrence can be marked
 PASS: Completing old occurrence keeps current open
-31/31 passed.
+PASS: New reminder defaults to no automatic retries
+PASS: Single notice with automatic retry off
+PASS: Ignored ordinary notice does not retry
+PASS: Ignored ordinary task stays open
+PASS: Manual snooze works with automatic retry off
+PASS: Manual snooze produces exactly one notice
+PASS: No automatic retry after manual snooze
+PASS: Enabling automatic retries restores chain
+PASS: Disabling automatic retries retains explicit snooze only
+PASS: Regular schedule still works without retries
+PASS: Daily task only receives planned dates
+PASS: Other task retries independently
+PASS: Retry off survives persistence
+PASS: Legacy reminders keep previous behavior
+PASS: Manual medication snooze accepted before next occurrence
+PASS: Manual snooze cannot cross next medication occurrence
+
+47/47 passed. Not an iOS build or real-device test.
