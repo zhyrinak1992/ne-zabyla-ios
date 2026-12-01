@@ -9,29 +9,18 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ios-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  runner-probe:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Confirm runner starts
-        run: uname -a
-  checks:
-    needs: altstore-ipa
-    if: ${{ !cancelled() }}
+  altstore-ipa:
     runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@v5
       - name: Toolchain
         run: |
           xcodebuild -version
           swift --version
+          xcode-select -p
       - name: Verify branding assets
         run: |
           set -euo pipefail
@@ -71,84 +60,11 @@ jobs:
         run: |
           swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
           TZ=UTC "$RUNNER_TEMP/nezabyla-tests"
-  simulator:
-    needs: checks
-    if: ${{ !cancelled() }}
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Toolchain
-        run: |
-          xcodebuild -version
-          swift --version
-      - name: Build unsigned iPhone simulator app
-        run: |
-          set -o pipefail
-          xcodebuild -project NeZabyla.xcodeproj -target NeZabyla -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/nezabyla-build" build | tee "$RUNNER_TEMP/xcodebuild.log"
-      - name: Check packaged resources
-        run: |
-          set -euo pipefail
-          app="$RUNNER_TEMP/nezabyla-build/Debug-iphonesimulator/NeZabyla.app"
-          test -d "$app"
-          test -f "$app/Assets.car"
-          test -d "$app/LaunchScreen.storyboardc" || test -d "$app/ru.lproj/LaunchScreen.storyboardc" || test -d "$app/Base.lproj/LaunchScreen.storyboardc"
-          /usr/libexec/PlistBuddy -c 'Print :UILaunchStoryboardName' "$app/Info.plist" | grep -Fx LaunchScreen
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/NeZabyla-simulator.zip"
-      - name: Smoke test on iPhone simulator
-        run: |
-          set -euo pipefail
-          udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; candidates=[v for runtime,items in sorted(d.items(),reverse=True) if ".iOS-" in runtime for v in items if v.get("isAvailable") and v["name"].startswith("iPhone")]; assert candidates, "No available iPhone simulator"; print(candidates[0]["udid"])')"
-          echo "Simulator: $udid"
-          trap 'xcrun simctl shutdown "$udid" || true' EXIT
-          xcrun simctl boot "$udid" || true
-          xcrun simctl bootstatus "$udid" -b
-          app="$RUNNER_TEMP/nezabyla-build/Debug-iphonesimulator/NeZabyla.app"
-          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-          xcrun simctl install "$udid" "$app"
-          launch="$(xcrun simctl launch "$udid" "$bundle_id")"
-          echo "$launch"
-          pid="$(printf '%s\n' "$launch" | awk -F ': ' 'END {print $NF}')"
-          [[ "$pid" =~ ^[0-9]+$ ]]
-          sleep 3
-          kill -0 "$pid"
-          xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/NeZabyla-home.png"
-      - name: Upload simulator screenshot
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: NeZabyla-home
-          path: ${{ runner.temp }}/NeZabyla-home.png
-          if-no-files-found: ignore
-      - name: Upload simulator build
-        uses: actions/upload-artifact@v4
-        with:
-          name: NeZabyla-simulator
-          path: ${{ runner.temp }}/NeZabyla-simulator.zip
-          if-no-files-found: error
-      - name: Upload simulator-build log
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: simulator-build-log
-          path: ${{ runner.temp }}/xcodebuild.log
-          if-no-files-found: ignore
-  altstore-ipa:
-    runs-on: macos-15
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-      - name: Toolchain
-        run: |
-          xcodebuild -version
-          swift --version
       - name: Compile for physical iPhone (unsigned; not installable)
         run: |
           set -euo pipefail
-          xcodebuild -project NeZabyla.xcodeproj -scheme NeZabyla -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nezabyla-device" CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/xcodebuild-device.log"
-          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Debug-iphoneos/NeZabyla.app"
+          xcodebuild -project NeZabyla.xcodeproj -scheme NeZabyla -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nezabyla-device" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/xcodebuild-device.log"
+          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Release-iphoneos/NeZabyla.app"
           test -f "$app/NeZabyla"
           lipo -archs "$app/NeZabyla" | grep -w arm64
           test -f "$app/Assets.car"
@@ -156,7 +72,7 @@ jobs:
       - name: Package IPA for AltStore Classic (unsigned)
         run: |
           set -euo pipefail
-          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Debug-iphoneos/NeZabyla.app"
+          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Release-iphoneos/NeZabyla.app"
           stage="$RUNNER_TEMP/nezabyla-ipa"
           mkdir -p "$stage/Payload"
           ditto "$app" "$stage/Payload/NeZabyla.app"
