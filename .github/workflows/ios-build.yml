@@ -1,9 +1,8 @@
-name: iOS build and schedule tests
+name: Direct AltStore IPA
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: [build/altstore-direct]
   workflow_dispatch:
 
 permissions:
