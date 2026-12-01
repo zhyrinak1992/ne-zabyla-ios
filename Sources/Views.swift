@@ -80,9 +80,18 @@ struct HomeView: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    HStack { Text("Не забыла?").font(.custom("HelveticaNeue-LightItalic", size: 38, relativeTo: .largeTitle)).foregroundStyle(ink); Spacer(); Button { showSettings = true } label: { Image(systemName: "ellipsis.circle").font(.title2).foregroundStyle(accent) }.accessibilityLabel("Настройки") }
-                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide))).font(.subheadline).foregroundStyle(.secondary)
-                    Text("Ты живи. Я напомню.").font(.system(.title3, design: .default).weight(.light)).foregroundStyle(ink)
+                    HStack {
+                        Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                            .font(.title3.weight(.regular))
+                            .foregroundStyle(ink)
+                        Spacer()
+                        Button { showSettings = true } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.title2)
+                                .foregroundStyle(accent)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }.accessibilityLabel("Настройки")
+                    }
                     if let warning = store.warning { Text(warning).font(.footnote).foregroundStyle(.orange) }
                     if store.reminders.isEmpty {
                         VStack(alignment: .leading, spacing: 12) { Image(systemName: "checkmark.circle").font(.largeTitle).foregroundStyle(accent); Text("Пока ничего не запланировано").font(.title2.weight(.medium)); Text("Добавь первое напоминание. Остальное запомним здесь.").foregroundStyle(.secondary) }.frame(maxWidth: .infinity, alignment: .leading).padding(24).background(.white, in: RoundedRectangle(cornerRadius: 24))
