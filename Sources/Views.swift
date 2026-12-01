@@ -69,7 +69,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(.footnote).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.5. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.5.1. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func reminderCard(_ r: Reminder) -> some View {

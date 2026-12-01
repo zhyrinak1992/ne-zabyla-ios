@@ -84,6 +84,9 @@ jobs:
               assert ipa.testzip() is None
               root = "Payload/NeZabyla.app/"
               info = plistlib.loads(ipa.read(root + "Info.plist"))
+              assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
+              assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
+              assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
               assert "iPhoneOS" in info.get("CFBundleSupportedPlatforms", [])
               assert root + info["CFBundleExecutable"] in ipa.namelist()
               assert root + "Assets.car" in ipa.namelist()
