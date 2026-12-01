@@ -14,7 +14,15 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  runner-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confirm runner starts
+        run: uname -a
   checks:
+    needs: altstore-ipa
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -64,6 +72,8 @@ jobs:
           swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
           TZ=UTC "$RUNNER_TEMP/nezabyla-tests"
   simulator:
+    needs: checks
+    if: ${{ !cancelled() }}
     runs-on: macos-15
     timeout-minutes: 30
     steps:
