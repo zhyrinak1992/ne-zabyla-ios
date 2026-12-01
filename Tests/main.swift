@@ -2,8 +2,8 @@ import Foundation
 var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(secondsFromGMT: 0)!
 func dt(_ day: Int, _ hour: Int, _ minute: Int = 0) -> Date { c.date(from: DateComponents(year: 2026, month: 11, day: day, hour: hour, minute: minute))! }
 func check(_ value: @autoclosure () -> Bool, _ label: String) { if !value() { fatalError("FAIL: \(label)") }; print("PASS: \(label)") }
-var r = Reminder(); r.title = "Принять таблетку"; r.start = dt(27,8); r.rule = .daily; r.medication = true; r.vary = true; r.customTimes[7] = ClockTime(dt(28,10,30), calendar: c); r.customTimes[1] = r.customTimes[7]
-var other = Reminder(); other.title = "РН-карты"; other.rule = .weeks; other.interval = 2; other.start = dt(25,14)
+var r = Reminder(); r.automaticRetry = true; r.title = "Принять таблетку"; r.start = dt(27,8); r.rule = .daily; r.medication = true; r.vary = true; r.customTimes[7] = ClockTime(dt(28,10,30), calendar: c); r.customTimes[1] = r.customTimes[7]
+var other = Reminder(); other.automaticRetry = true; other.title = "РН-карты"; other.rule = .weeks; other.interval = 2; other.start = dt(25,14)
 let friday = dt(27,8), saturday = dt(28,10,30)
 let first = Planner.plan([r,other], now: dt(27,7,59), calendar: c)
 check(first.contains { $0.reminderID == r.id && $0.fire == friday }, "Friday 08:00")
@@ -26,8 +26,8 @@ check(next.first == other.start.addingTimeInterval(14*86400), "Two-week Wednesda
 check(first.count <= 60 && Set(first.map(\.id)).count == first.count, "Queue cap and unique identifiers")
 check(r.summary == "По будням в 08:00, по выходным в 10:30", "Russian summary")
 
-var crowded = Reminder(); crowded.title = "Ежедневные дела"; crowded.start = dt(1,8); crowded.rule = .daily
-var payment = Reminder(); payment.title = "Оплатить сплит"; payment.start = dt(27,8)
+var crowded = Reminder(); crowded.automaticRetry = true; crowded.title = "Ежедневные дела"; crowded.start = dt(1,8); crowded.rule = .daily
+var payment = Reminder(); payment.automaticRetry = true; payment.title = "Оплатить сплит"; payment.start = dt(27,8)
 let busy = Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c)
 check(busy.filter { $0.reminderID == payment.id }.count >= 8, "One overdue task cannot consume all retry slots")
 check(busy.contains { $0.reminderID == r.id && $0.fire == dt(29,10,30) }, "Protect multiple future medication dates")
@@ -38,7 +38,7 @@ check(Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c, limit: 10
 check(busy.map(\.id) == Planner.plan([r,payment,crowded], now: dt(27,7,59), calendar: c).map(\.id), "Deterministic independent of input order")
 payment.enabled = false
 check(!Planner.plan([crowded,payment,r], now: dt(27,7,59), calendar: c).contains { $0.reminderID == payment.id }, "Disabled task has no requests")
-var old = Reminder(); old.title = "Старое дело"; old.start = dt(1,8).addingTimeInterval(-400*86400); old.rule = .once
+var old = Reminder(); old.automaticRetry = true; old.title = "Старое дело"; old.start = dt(1,8).addingTimeInterval(-400*86400); old.rule = .once
 check(Planner.plan([old], now: dt(27,7,59), calendar: c).contains { $0.reminderID == old.id }, "Old one-time task remains open")
 
 var action = Reminder(); action.start = friday; action.rule = .daily; action.medication = true
@@ -54,3 +54,33 @@ var ordinary = action; ordinary.medication = false; ordinary.completed = [:]
 check(ordinary.openOccurrences(at: dt(28,8,1), calendar: c) == [friday, dt(28,8)], "Ordinary overdue dates stay separate")
 check(ordinary.applyAction(due: friday, now: dt(28,8,1), snooze: false, calendar: c), "Ordinary old occurrence can be marked")
 check(ordinary.openOccurrences(at: dt(28,8,1), calendar: c) == [dt(28,8)], "Completing old occurrence keeps current open")
+
+var quiet = Reminder(); quiet.start = friday; quiet.title = "Обычное дело"
+check(!quiet.automaticRetry, "New reminder defaults to no automatic retries")
+let quietFirst = Planner.plan([quiet], now: dt(27,7,59), calendar: c)
+check(quietFirst.count == 1 && quietFirst.first?.fire == friday, "Single notice with automatic retry off")
+check(Planner.plan([quiet], now: dt(27,8,1), calendar: c).isEmpty, "Ignored ordinary notice does not retry")
+check(quiet.openOccurrences(at: dt(27,8,1), calendar: c) == [friday], "Ignored ordinary task stays open")
+check(quiet.applyAction(due: friday, now: dt(27,8,13), snooze: true, calendar: c), "Manual snooze works with automatic retry off")
+let quietSnooze = Planner.plan([quiet], now: dt(27,8,14), calendar: c)
+check(quietSnooze.count == 1 && quietSnooze.first?.fire == dt(27,8,23), "Manual snooze produces exactly one notice")
+check(Planner.plan([quiet], now: dt(27,8,24), calendar: c).isEmpty, "No automatic retry after manual snooze")
+quiet.automaticRetry = true
+check(Planner.plan([quiet], now: dt(27,8,14), calendar: c).count > 1, "Enabling automatic retries restores chain")
+quiet.automaticRetry = false
+check(Planner.plan([quiet], now: dt(27,8,14), calendar: c).count == 1, "Disabling automatic retries retains explicit snooze only")
+quiet.snoozed = [:]; quiet.rule = .daily
+let quietDaily = Planner.plan([quiet,r], now: dt(27,8,1), calendar: c)
+check(quietDaily.contains { $0.reminderID == quiet.id && $0.fire == dt(28,8) }, "Regular schedule still works without retries")
+check(quietDaily.filter { $0.reminderID == quiet.id }.allSatisfy { $0.fire == $0.occurrence && $0.occurrence > friday }, "Daily task only receives planned dates")
+check(quietDaily.contains { $0.reminderID == r.id && $0.occurrence == friday }, "Other task retries independently")
+let encoded = try! JSONEncoder().encode(quiet)
+check(!(try! JSONDecoder().decode(Reminder.self, from: encoded)).automaticRetry, "Retry off survives persistence")
+var legacy = try! JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+legacy.removeValue(forKey: "automaticRetryPreference")
+let legacyData = try! JSONSerialization.data(withJSONObject: legacy)
+check((try! JSONDecoder().decode(Reminder.self, from: legacyData)).automaticRetry, "Legacy reminders keep previous behavior")
+var quietMed = Reminder(); quietMed.start = friday; quietMed.rule = .daily; quietMed.medication = true
+check(quietMed.applyAction(due: friday, now: dt(28,7,55), snooze: true, calendar: c), "Manual medication snooze accepted before next occurrence")
+let medPlan = Planner.plan([quietMed], now: dt(28,7,56), calendar: c)
+check(!medPlan.contains { $0.occurrence == friday } && medPlan.contains { $0.fire == dt(28,8) }, "Manual snooze cannot cross next medication occurrence")

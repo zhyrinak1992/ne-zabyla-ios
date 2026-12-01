@@ -41,7 +41,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(.footnote).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.3. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.4. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.navigationTitle("Настройки").toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func reminderCard(_ r: Reminder) -> some View {
@@ -50,7 +50,7 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 Image(systemName: r.medication ? "pill" : "checklist").font(.title3).foregroundStyle(accent).frame(width: 44,height: 44).background(paper, in: RoundedRectangle(cornerRadius: 14))
-                VStack(alignment: .leading, spacing: 5) { Text(r.title).font(.body.weight(.medium)).foregroundStyle(ink); Text(r.summary).font(.subheadline).foregroundStyle(.secondary) }
+                VStack(alignment: .leading, spacing: 5) { Text(r.title).font(.body.weight(.medium)).foregroundStyle(ink); Text(r.summary).font(.subheadline).foregroundStyle(.secondary); if r.automaticRetry { Label("До выполнения", systemImage: "bell.badge").font(.caption).foregroundStyle(accent) } }
                 Spacer(); Button { draft = r } label: { Image(systemName: "ellipsis").padding(8).foregroundStyle(accent) }.accessibilityLabel("Редактировать")
             }
             if !r.enabled { Text("Отключено").foregroundStyle(.secondary) }
@@ -88,6 +88,11 @@ struct ReminderEditor: View {
         NavigationStack {
             Form {
                 Section("О чём напомнить?") { TextField("Например, принять таблетку", text: $reminder.title, axis: .vertical).lineLimit(2...5); Toggle("Это таблетка", isOn: $reminder.medication); Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0)).font(.footnote).foregroundStyle(.secondary) } }
+                Section {
+                    Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
+                } footer: {
+                    Text(reminder.automaticRetry ? "Повторять каждые 10 минут до отметки. Расписание следующих дат не изменится." : "Без автоматических повторов. Кнопка «Через 10 минут» отложит уведомление один раз.")
+                }
                 Section("Когда") {
                     DatePicker("Дата и время", selection: $reminder.start, displayedComponents: [.date,.hourAndMinute])
                     Picker("Повтор", selection: $reminder.rule) { ForEach(RepeatRule.allCases) { Text($0.label).tag($0) } }

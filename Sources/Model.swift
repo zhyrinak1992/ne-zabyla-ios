@@ -29,6 +29,13 @@ struct Reminder: Codable, Identifiable {
     var customTimes: [Int:ClockTime] = [:]
     var medication = false
     var vary = false
+    // Optional on disk for backward compatibility: missing in older versions
+    // means the previously universal retry behavior. New tasks default to off.
+    var automaticRetryPreference: Bool? = false
+    var automaticRetry: Bool {
+        get { automaticRetryPreference ?? true }
+        set { automaticRetryPreference = newValue }
+    }
     var enabled = true
     var completed: [String:Date] = [:]
     var snoozed: [String:Date] = [:]
@@ -136,6 +143,16 @@ struct Planner {
                 let next = i + 1 < dates.count ? dates[i+1] : nil
                 if r.medication, let next, next <= now { continue }
                 let anchor = r.snoozed[key] ?? due
+                if !r.automaticRetry {
+                    // One planned alert, or one explicit snooze; never restart
+                    // a past alert on reopening the app.
+                    if anchor > now && (!r.medication || next.map({ anchor < $0 }) ?? true) {
+                        let notice = PlannedNotice(reminderID: r.id, occurrence: due, fire: anchor, index: r.snoozed[key] == nil ? 0 : 1)
+                        chains.append([notice])
+                        if due > now && anchor == due { starts.append(notice) }
+                    }
+                    continue
+                }
                 let elapsed = max(0, now.timeIntervalSince(anchor))
                 let first = anchor > now ? 0 : Int(floor(elapsed / 600)) + 1
                 var chain: [PlannedNotice] = []
