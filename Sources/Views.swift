@@ -31,6 +31,46 @@ private struct BrandBackground: View {
         .accessibilityHidden(true)
     }
 }
+// Continue the system launch artwork without blocking notification handling.
+struct BrandedSplashView: View {
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                paper
+                Image("LaunchTop")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 160, height: 190)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                Image("LaunchBottom")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 270, height: 190)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                VStack(spacing: 14) {
+                    Image("LaunchMark")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 120, height: 120)
+                        .accessibilityHidden(true)
+                    Text("Не забыла?")
+                        .font(.custom("HelveticaNeue-LightItalic", size: 39, relativeTo: .largeTitle))
+                        .foregroundStyle(Color(red: 48/255, green: 75/255, blue: 57/255))
+                    Text("Ты живи. Я напомню.")
+                        .font(.custom("HelveticaNeue-Light", size: 19, relativeTo: .body))
+                        .foregroundStyle(Color(red: 82/255, green: 107/255, blue: 87/255))
+                }
+                .multilineTextAlignment(.center)
+                .minimumScaleFactor(0.75)
+                .padding(.horizontal, 24)
+                .offset(y: -12)
+                .accessibilityElement(children: .combine)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+    }
+}
 struct HomeView: View {
     @EnvironmentObject var store: ReminderStore
     @State private var draft: Reminder?
@@ -69,7 +109,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(.footnote).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.5.1. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.5.2. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func reminderCard(_ r: Reminder) -> some View {

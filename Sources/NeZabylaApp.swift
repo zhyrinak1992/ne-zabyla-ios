@@ -118,9 +118,28 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     @UIApplicationDelegateAdaptor(AppDelegate.self) var delegate
     @StateObject private var store = ReminderStore.shared
     @Environment(\.scenePhase) private var phase
+    @State private var showSplash = true
     var body: some Scene {
         WindowGroup {
-            HomeView().environmentObject(store).environment(\.locale, Locale(identifier: "ru_RU"))
+            ZStack {
+                HomeView()
+                    .allowsHitTesting(!showSplash)
+                    .accessibilityHidden(showSplash)
+                if showSplash {
+                    BrandedSplashView()
+                        .zIndex(1)
+                        .transition(.opacity)
+                }
+            }
+                .environmentObject(store)
+                .environment(\.locale, Locale(identifier: "ru_RU"))
+                .preferredColorScheme(.light)
+                .task(id: phase) {
+                    guard phase == .active, showSplash else { return }
+                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.easeOut(duration: 0.25)) { showSplash = false }
+                }
                 .task(id: phase) {
                     guard phase == .active else { return }
                     await store.replan()
