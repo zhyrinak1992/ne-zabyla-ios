@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   altstore-ipa:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
       - name: Checkout source
@@ -21,6 +21,7 @@ jobs:
           xcodebuild -version
           swift --version
           xcode-select -p
+          uname -m
       - name: Verify branding assets
         run: |
           set -euo pipefail
