@@ -52,7 +52,7 @@ struct Reminder: Codable, Identifiable {
                 return "\(label) в \(time)"
             }.joined(separator: ", ")
         }
-        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .days: return "Интервал: \(interval) дн. в \(t)"; case .weeks: return "Интервал: \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
+        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .days: return interval == 1 ? "Каждый день в \(t)" : "Каждые \(interval) дн. в \(t)"; case .weeks: return interval == 1 ? "Каждую неделю в \(t)" : "Каждые \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
     }
     func key(_ date: Date) -> String { String(Int(date.timeIntervalSince1970.rounded())) }
     func occurrences(from: Date, through: Date, calendar c: Calendar = .current) -> [Date] {

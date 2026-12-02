@@ -84,3 +84,22 @@ var quietMed = Reminder(); quietMed.start = friday; quietMed.rule = .daily; quie
 check(quietMed.applyAction(due: friday, now: dt(28,7,55), snooze: true, calendar: c), "Manual medication snooze accepted before next occurrence")
 let medPlan = Planner.plan([quietMed], now: dt(28,7,56), calendar: c)
 check(!medPlan.contains { $0.occurrence == friday } && medPlan.contains { $0.fire == dt(28,8) }, "Manual snooze cannot cross next medication occurrence")
+
+var customIntervalTask = Reminder()
+customIntervalTask.start = dt(1,14)
+customIntervalTask.rule = .days
+customIntervalTask.interval = 17
+let customFirst = customIntervalTask.start
+let customSecond = c.date(byAdding: .day, value: 17, to: customFirst)!
+let customThird = c.date(byAdding: .day, value: 34, to: customFirst)!
+check(customIntervalTask.occurrences(from: customFirst, through: customThird, calendar: c) == [customFirst, customSecond, customThird], "Custom 17-day cadence across months")
+check(customIntervalTask.applyAction(due: customFirst, now: customFirst.addingTimeInterval(3600), snooze: false, calendar: c), "Complete custom occurrence late")
+check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(3600), calendar: c).first?.fire == customSecond, "Custom next date remains anchored")
+let customRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(customIntervalTask))
+check(customRestored.rule == .days && customRestored.interval == 17, "Custom interval survives persistence")
+customIntervalTask.interval = 365
+let annualNext = c.date(byAdding: .day, value: 365, to: customFirst)!
+check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(3600), calendar: c).first?.fire == annualNext, "Maximum custom day interval is planned")
+customIntervalTask.rule = .weeks
+customIntervalTask.interval = 2
+check(customIntervalTask.occurrences(from: customFirst, through: c.date(byAdding: .day, value: 14, to: customFirst)!, calendar: c).count == 2, "Existing weekly recurrence unchanged")
