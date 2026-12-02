@@ -206,3 +206,69 @@ struct Planner {
         return chosen.sorted(by: earlier)
     }
 }
+
+enum NoticeTone: String, CaseIterable, Identifiable {
+    case silent, system, drop, bell, morning, spark, breeze, pearl, wood, piano, sun, cloud, chime, wink
+    static let preferenceKey = "notifications.tone"
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .silent: return "Без звука"
+        case .system: return "Системный"
+        case .drop: return "Капелька"
+        case .bell: return "Колокольчик"
+        case .morning: return "Утро"
+        case .spark: return "Искорка"
+        case .breeze: return "Ветерок"
+        case .pearl: return "Жемчужинка"
+        case .wood: return "Деревянный стук"
+        case .piano: return "Нежные клавиши"
+        case .sun: return "Солнышко"
+        case .cloud: return "Облачко"
+        case .chime: return "Перезвон"
+        case .wink: return "Подмигивание"
+        }
+    }
+    var filename: String? { self == .silent || self == .system ? nil : rawValue + ".wav" }
+    static var selected: NoticeTone {
+        NoticeTone(rawValue: UserDefaults.standard.string(forKey: preferenceKey) ?? "") ?? .silent
+    }
+}
+
+enum ReminderSection: String, CaseIterable, Identifiable {
+    case today, upcoming, overdue, completed, all
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .today: return "Сегодня"
+        case .upcoming: return "Предстоящие"
+        case .overdue: return "Просроченные"
+        case .completed: return "Выполненные"
+        case .all: return "Все напоминания"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .today: return "calendar"
+        case .upcoming: return "calendar.badge.clock"
+        case .overdue: return "clock.badge.exclamationmark"
+        case .completed: return "checkmark.circle"
+        case .all: return "tray.full"
+        }
+    }
+    func matches(_ r: Reminder, now: Date, calendar c: Calendar = .current) -> Bool {
+        let start = c.startOfDay(for: now)
+        let tomorrow = c.date(byAdding: .day, value: 1, to: start) ?? start
+        switch self {
+        case .all: return true
+        case .completed: return !r.completed.isEmpty
+        case .today:
+            return !r.occurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).isEmpty ||
+                r.completed.values.contains { c.isDate($0, inSameDayAs: now) }
+        case .overdue: return r.openOccurrences(at: now, calendar: c).contains { $0 < start }
+        case .upcoming:
+            let end = c.date(byAdding: .day, value: 366, to: now) ?? now
+            return r.occurrences(from: tomorrow, through: end, calendar: c).contains { r.completed[r.key($0)] == nil }
+        }
+    }
+}

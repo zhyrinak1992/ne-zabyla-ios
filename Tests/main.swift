@@ -103,3 +103,17 @@ check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(360
 customIntervalTask.rule = .weeks
 customIntervalTask.interval = 2
 check(customIntervalTask.occurrences(from: customFirst, through: c.date(byAdding: .day, value: 14, to: customFirst)!, calendar: c).count == 2, "Existing weekly recurrence unchanged")
+
+var sectionTask = Reminder()
+sectionTask.start = dt(27,8)
+check(ReminderSection.today.matches(sectionTask, now: dt(27,7), calendar: c), "Today contains pending reminder")
+check(ReminderSection.overdue.matches(sectionTask, now: dt(28,9), calendar: c), "Overdue contains yesterday unfinished")
+check(ReminderSection.upcoming.matches(sectionTask, now: dt(26,9), calendar: c), "Upcoming contains future day")
+check(sectionTask.applyAction(due: sectionTask.start, now: dt(28,9), snooze: false, calendar: c), "Complete overdue occurrence")
+check(ReminderSection.completed.matches(sectionTask, now: dt(28,10), calendar: c), "Completed includes history")
+check(!ReminderSection.overdue.matches(sectionTask, now: dt(28,10), calendar: c), "Completed is no longer overdue")
+check(ReminderSection.today.matches(sectionTask, now: dt(28,10), calendar: c), "Today includes completion today")
+sectionTask.enabled = false
+check(ReminderSection.all.matches(sectionTask, now: dt(28,10), calendar: c), "All includes disabled")
+check(NoticeTone.allCases.compactMap(\.filename).count == 12, "Twelve custom notification sounds")
+check(NoticeTone.silent.filename == nil, "Silent default has no sound file")

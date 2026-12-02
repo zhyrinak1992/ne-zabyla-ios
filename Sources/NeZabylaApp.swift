@@ -25,10 +25,11 @@ import CoreText
     func setEnabled(_ id: UUID, _ enabled: Bool) { if let i = reminders.firstIndex(where: { $0.id == id }) { reminders[i].enabled = enabled; save(); Task { await authorizeAndPlan() } } }
     func authorizeAndPlan() async {
         let settings = await center.notificationSettings()
-        if settings.authorizationStatus == .notDetermined { do { _ = try await center.requestAuthorization(options: [.alert, .badge]) } catch { warning = error.localizedDescription } }
+        if settings.authorizationStatus == .notDetermined { do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) } catch { warning = error.localizedDescription } }
         let status = await center.notificationSettings()
         if status.authorizationStatus == .denied { warning = "Уведомления отключены. Разрешите их в настройках iPhone." }
         else if status.lockScreenSetting == .disabled { warning = "Показ на заблокированном экране выключен в настройках iPhone." }
+        else if NoticeTone.selected != .silent && status.soundSetting == .disabled { warning = "Звук уведомлений отключён в настройках iPhone." }
         else { warning = nil }
         await replan()
     }
@@ -58,6 +59,7 @@ import CoreText
         while dirty {
             dirty = false
             let snapshot = reminders
+            let tone = NoticeTone.selected
             let plan = Planner.plan(snapshot, now: Date())
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
@@ -72,17 +74,20 @@ import CoreText
                 guard delay > 0 else { continue }
                 let content = UNMutableNotificationContent()
                 content.title = "Не забыла?"
+                if tone == .system { content.sound = .default }
+                else if let file = tone.filename { content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: file)) }
                 content.body = r.body(at: n.index)
                 if !r.medication && r.rule != .once {
                     content.subtitle = n.occurrence.formatted(date: .abbreviated, time: .shortened)
                 }
                 content.categoryIdentifier = r.medication ? "MED" : "TASK"
                 content.threadIdentifier = r.id.uuidString
-                content.userInfo = ["reminder": r.id.uuidString, "due": n.occurrence.timeIntervalSince1970, "fire": n.fire.timeIntervalSince1970]
+                content.userInfo = ["reminder": r.id.uuidString, "due": n.occurrence.timeIntervalSince1970, "fire": n.fire.timeIntervalSince1970, "tone": tone.rawValue]
                 if let old = byID[n.id], old.content.title == content.title,
                    old.content.body == content.body, old.content.subtitle == content.subtitle,
                    old.content.categoryIdentifier == content.categoryIdentifier,
                    old.content.userInfo["fire"] as? Double == n.fire.timeIntervalSince1970,
+                   (old.content.userInfo["tone"] as? String ?? "silent") == tone.rawValue,
                    let fire = (old.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate(), abs(fire.timeIntervalSince(n.fire)) < 2 { continue }
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, delay), repeats: false)
                 do { try await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger)) }
@@ -113,7 +118,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         center.setNotificationCategories([UNNotificationCategory(identifier: "TASK", actions: [done,snooze], intentIdentifiers: [], options: []), UNNotificationCategory(identifier: "MED", actions: [taken,snooze], intentIdentifiers: [], options: [])])
         return true
     }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .list] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound] }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         guard ["DONE","SNOOZE"].contains(response.actionIdentifier), let raw = response.notification.request.content.userInfo["reminder"] as? String, let id = UUID(uuidString: raw), let time = response.notification.request.content.userInfo["due"] as? Double else { return }
         let fire = (response.notification.request.content.userInfo["fire"] as? Double)

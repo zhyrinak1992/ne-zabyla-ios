@@ -96,8 +96,13 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.7"
-              assert info["CFBundleVersion"] == "10"
+              assert info["CFBundleShortVersionString"] == "0.8"
+              assert info["CFBundleVersion"] == "11"
+              import io, wave
+              for name in ("drop.wav", "bell.wav", "morning.wav", "spark.wav", "breeze.wav", "pearl.wav", "wood.wav", "piano.wav", "sun.wav", "cloud.wav", "chime.wav", "wink.wav"):
+                  with wave.open(io.BytesIO(ipa.read(root + name))) as audio:
+                      assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
+                      assert 0 < audio.getnframes() / audio.getframerate() < 3
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
                   assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
