@@ -97,7 +97,7 @@ jobs:
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
               assert info["CFBundleShortVersionString"] == "0.8"
-              assert info["CFBundleVersion"] == "12"
+              assert info["CFBundleVersion"] == "13"
               import io, wave
               for name in ("drop.wav", "bell.wav", "morning.wav", "spark.wav", "breeze.wav", "pearl.wav", "wood.wav", "piano.wav", "sun.wav", "cloud.wav", "chime.wav", "wink.wav"):
                   with wave.open(io.BytesIO(ipa.read(root + name))) as audio:

@@ -272,27 +272,29 @@ struct HomeView: View {
     @State private var showSettings = false
     @State private var section: ReminderSection = .all
     @State private var showSections = false
+    @State private var expandedToday: UUID?
     private var currentSection: ReminderSection { showSections ? section : .today }
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text(showSections ? "Напоминания" : Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                VStack(alignment: .leading, spacing: 14) {
+                    Text(showSections ? "Разделы" : Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                         .font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
                     if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
                     TimelineView(.periodic(from: .now, by: 30)) { context in
                         dashboard(now: context.date)
                     }
-                }.padding(24)
+                }.padding(.horizontal, 22).padding(.vertical, 16)
             }.safeAreaInset(edge: .bottom) {
-                VStack(spacing: 10) {
+                VStack(spacing: 6) {
                     if !showSections {
                         Button { showAdd = true } label: {
                             Label("Добавить", systemImage: "plus").font(typeface.font(.body, weight: .medium))
-                                .frame(maxWidth: .infinity).padding(16).foregroundStyle(palette.buttonText)
-                                .background(palette.button, in: RoundedRectangle(cornerRadius: 20))
+                                .frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(palette.buttonText)
+                                .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
                         }
                     }
+                    Divider().overlay(accent.opacity(0.10))
                     HStack(spacing: 4) {
                         navigationItem("Сегодня", symbol: "house", selected: !showSections) { showSections = false }
                         navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections) { showSections = true }
@@ -316,7 +318,7 @@ struct HomeView: View {
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 20, weight: selected ? .semibold : .regular))
+                Image(systemName: symbol).font(.system(size: 18, weight: selected ? .medium : .regular))
                 Text(title).font(typeface.font(.caption)).lineLimit(1).minimumScaleFactor(0.75)
             }.frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(selected ? ink : accent)
@@ -344,22 +346,18 @@ struct HomeView: View {
         let visible = groups[section] ?? []
         return VStack(alignment: .leading, spacing: 16) {
             if showSections {
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(ReminderSection.allCases) { kind in
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ForEach(ReminderSection.allCases.filter { $0 != .all }) { kind in
                         sectionTile(kind, count: kind == .completed ? (groups[kind] ?? []).reduce(0) { $0 + $1.completed.count } : (groups[kind] ?? []).count)
                     }
                 }
+                sectionTile(.all, count: (groups[.all] ?? []).count)
             }
-            Text(section.title).font(typeface.font(.title2, weight: .medium)).foregroundStyle(ink)
+            Text(section.title).font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
             if visible.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Image(systemName: section.symbol).font(.title2).foregroundStyle(accent)
-                    Text(section == .completed ? "Пока нет выполненных дел" : "Здесь пока пусто")
-                        .font(typeface.font(.body, weight: .medium))
-                    Text(section == .today ? "На сегодня пока ничего не запланировано." : "Напоминания появятся здесь автоматически.")
-                        .foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 22))
+                Text(section == .today ? "На сегодня пока ничего не запланировано." : section == .completed ? "Пока нет выполненных дел." : "Здесь пока пусто.")
+                    .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
             } else if section == .completed {
                 ForEach(history(visible)) { entry in
                     VStack(alignment: .leading, spacing: 8) {
@@ -374,6 +372,17 @@ struct HomeView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
                         .background(.white, in: RoundedRectangle(cornerRadius: 20))
                 }
+            } else if section == .today {
+                let ordered = visible.sorted { todayTime($0, now: now) < todayTime($1, now: now) }
+                VStack(spacing: 0) {
+                    ForEach(ordered) { r in
+                        todayRow(r, now: now)
+                        if expandedToday == r.id { reminderCard(r, now: now).padding(.vertical, 4) }
+                        if r.id != ordered.last?.id {
+                            Divider().overlay(accent.opacity(0.09)).padding(.leading, 38)
+                        }
+                    }
+                }
             } else {
                 ForEach(visible.sorted { sortDate($0) < sortDate($1) }) { r in
                     reminderCard(r, now: now)
@@ -381,19 +390,95 @@ struct HomeView: View {
             }
         }
     }
+
+    private func todayOccurrence(_ r: Reminder, now: Date) -> Date? {
+        let c = Calendar.current
+        let day = c.startOfDay(for: now)
+        guard let tomorrow = c.date(byAdding: .day, value: 1, to: day) else { return nil }
+        return r.occurrences(from: day, through: tomorrow.addingTimeInterval(-1)).first
+    }
+
+    private func todayTime(_ r: Reminder, now: Date) -> Date {
+        todayOccurrence(r, now: now) ?? r.completed.values.filter { Calendar.current.isDate($0, inSameDayAs: now) }.max() ?? .distantFuture
+    }
+
+    private func todayRow(_ r: Reminder, now: Date) -> some View {
+        let c = Calendar.current
+        let day = c.startOfDay(for: now)
+        let scheduled = todayOccurrence(r, now: now)
+        let due = r.openOccurrences(at: now).last(where: { $0 >= day })
+        let marked = scheduled.flatMap { r.completed[r.key($0)] } ??
+            (scheduled == nil ? r.completed.values.filter { c.isDate($0, inSameDayAs: now) }.max() : nil)
+        let displayTime = scheduled ?? marked
+        return HStack(spacing: 0) {
+            Button {
+                if let due {
+                    Task { await store.mark(r.id, due: due, snooze: false) }
+                } else {
+                    expandedToday = expandedToday == r.id ? nil : r.id
+                }
+            } label: {
+                Image(systemName: marked != nil ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 18, weight: .regular))
+                    .foregroundStyle(accent.opacity(marked == nil && due == nil ? 0.55 : 1))
+                    .frame(width: 38, height: 48)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel(due != nil ? (r.medication ? "Приняла" : "Готово") : "Подробности: " + r.title)
+            Button {
+                expandedToday = expandedToday == r.id ? nil : r.id
+            } label: {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.title).font(typeface.font(.body))
+                            .foregroundStyle(ink)
+                        if let marked {
+                            Text("Отмечено в " + marked.formatted(date: .omitted, time: .shortened))
+                                .font(typeface.font(.caption)).foregroundStyle(accent)
+                        } else if let due, let snoozed = r.snoozed[r.key(due)], snoozed > now {
+                            Text("Отложено до " + snoozed.formatted(date: .omitted, time: .shortened))
+                                .font(typeface.font(.caption)).foregroundStyle(accent)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    if let displayTime {
+                        Text(displayTime.formatted(date: .omitted, time: .shortened))
+                            .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                }.frame(minHeight: 48)
+                    .contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityHint("Открыть подробности и действия")
+        }
+    }
+
     private func sectionTile(_ kind: ReminderSection, count: Int) -> some View {
         Button { section = kind } label: {
-            VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                    Image(systemName: kind.symbol).font(.title3)
-                    Spacer()
-                    Text(String(count)).font(typeface.font(.title2, weight: .medium))
+            Group {
+                if kind == .all {
+                    HStack(spacing: 9) {
+                        Image(systemName: kind.symbol).font(.system(size: 15, weight: .regular))
+                        Text(kind.title).font(typeface.font(.subheadline))
+                        Spacer()
+                        Text(String(count)).font(typeface.font(.subheadline)).monospacedDigit()
+                    }.frame(minHeight: 28)
+                } else {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Image(systemName: kind.symbol).font(.system(size: 16, weight: .regular))
+                            Spacer()
+                            Text(String(count)).font(typeface.font(.body)).monospacedDigit()
+                        }
+                        Text(kind.title).font(typeface.font(.subheadline))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }.frame(minHeight: 47, alignment: .topLeading)
                 }
-                Text(kind.title).font(typeface.font(.body, weight: .medium))
-                    .fixedSize(horizontal: false, vertical: true)
-            }.padding(13).frame(maxWidth: .infinity, alignment: .leading)
-            .foregroundStyle(section == kind ? palette.buttonText : ink)
-            .background(section == kind ? palette.button : Color.white, in: RoundedRectangle(cornerRadius: 18))
+            }.padding(.horizontal, 11).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .foregroundStyle(ink)
+                .background(section == kind ? palette.shape.opacity(0.75) : Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(section == kind ? 0.45 : 0.16), lineWidth: 0.7))
+                .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(section == kind ? .isSelected : [])
     }
     private func reminderCard(_ r: Reminder, now: Date) -> some View {
