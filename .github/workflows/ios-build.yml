@@ -64,6 +64,8 @@ jobs:
               ET.parse(svg)
           print("Branding asset checks passed")
           PY
+      - name: Verify Russian glyphs in packaged fonts
+        run: swift Tests/verify-fonts.swift
       - name: Run schedule tests
         run: |
           swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
@@ -95,6 +97,9 @@ jobs:
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
               assert info["CFBundleShortVersionString"] == "0.7"
+              assert info["CFBundleVersion"] == "10"
+              for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
+                  assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
               assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow"}, alternatives
               for name, metadata in alternatives.items():

@@ -39,15 +39,15 @@ private enum AppearanceTheme: String, CaseIterable, Identifiable {
 }
 
 private enum InterfaceFont: String, CaseIterable, Identifiable {
-    case standard, rounded, serif, avenir, light
+    case standard, elegant, curls, playful, handwritten
     var id: String { rawValue }
     var name: String {
         switch self {
         case .standard: return "Стандартный"
-        case .rounded: return "Мягкий"
-        case .serif: return "Классический"
-        case .avenir: return "Современный"
-        case .light: return "Воздушный"
+        case .elegant: return "Элегантный курсив"
+        case .curls: return "С завитками"
+        case .playful: return "Пышный рукописный"
+        case .handwritten: return "Как от руки"
         }
     }
     func font(_ style: Font.TextStyle, weight: Font.Weight? = nil) -> Font {
@@ -68,12 +68,12 @@ private enum InterfaceFont: String, CaseIterable, Identifiable {
         let base: Font
         switch self {
         case .standard: base = .system(style)
-        case .rounded: base = .system(style, design: .rounded)
-        case .serif: base = .system(style, design: .serif)
-        case .avenir: base = .custom("AvenirNext-Regular", size: size, relativeTo: style)
-        case .light: base = .custom("HelveticaNeue-Light", size: size, relativeTo: style)
+        case .elegant: base = .custom("Georgia-Italic", size: size, relativeTo: style)
+        case .curls: base = .custom("MarckScript-Regular", size: size + 2, relativeTo: style)
+        case .playful: base = .custom("Pacifico-Regular", size: size, relativeTo: style)
+        case .handwritten: base = .custom("Neucha", size: size + 1, relativeTo: style)
         }
-        if let weight { return base.weight(weight) }
+        if self == .standard, let weight { return base.weight(weight) }
         return base
     }
 }

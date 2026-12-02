@@ -1,6 +1,7 @@
 import SwiftUI
 import UserNotifications
 import UIKit
+import CoreText
 
 @MainActor final class ReminderStore: ObservableObject {
     static let shared = ReminderStore()
@@ -98,6 +99,12 @@ import UIKit
 }
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // Register packaged OFL fonts before SwiftUI renders any saved choice.
+        for name in ["MarckScript-Regular", "Pacifico-Regular", "Neucha"] {
+            if let url = Bundle.main.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts") {
+                CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
+            }
+        }
         let center = UNUserNotificationCenter.current()
         center.delegate = self
         let snooze = UNNotificationAction(identifier: "SNOOZE", title: "Через 10 минут", options: [])
