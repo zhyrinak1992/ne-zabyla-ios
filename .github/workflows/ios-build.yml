@@ -98,9 +98,20 @@ jobs:
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
               assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow"}, alternatives
               for name, metadata in alternatives.items():
-                  assert metadata.get("CFBundleIconFiles"), (name, metadata)
-                  for file in metadata["CFBundleIconFiles"]:
-                      assert any(x.startswith(root + file) for x in ipa.namelist()), (name, file)
+                  files = metadata.get("CFBundleIconFiles", [])
+                  if files:
+                      for file in files:
+                          assert any(x.startswith(root + file) for x in ipa.namelist()), (name, file)
+                  else:
+                      # Xcode 16 can store alternate icons only in the compiled asset catalog.
+                      assert metadata.get("CFBundleIconName") == name, (name, metadata)
+                      assert root + "Assets.car" in ipa.namelist()
+                      import subprocess, tempfile, pathlib
+                      with tempfile.TemporaryDirectory() as tmp:
+                          catalog = pathlib.Path(tmp) / "Assets.car"
+                          catalog.write_bytes(ipa.read(root + "Assets.car"))
+                          inventory = subprocess.check_output(["xcrun", "assetutil", "--info", str(catalog)], text=True)
+                          assert name in inventory, (name, "missing compiled icon")
               assert "iPhoneOS" in info.get("CFBundleSupportedPlatforms", [])
               assert root + info["CFBundleExecutable"] in ipa.namelist()
               assert root + "Assets.car" in ipa.namelist()
