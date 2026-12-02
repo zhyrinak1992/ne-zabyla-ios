@@ -270,12 +270,14 @@ struct HomeView: View {
     @State private var draft: Reminder?
     @State private var showAdd = false
     @State private var showSettings = false
-    @State private var section: ReminderSection = .today
+    @State private var section: ReminderSection = .all
+    @State private var showSections = false
+    private var currentSection: ReminderSection { showSections ? section : .today }
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
-                    Text(Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                    Text(showSections ? "Напоминания" : Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
                         .font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
                     if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
                     TimelineView(.periodic(from: .now, by: 30)) { context in
@@ -284,19 +286,18 @@ struct HomeView: View {
                 }.padding(24)
             }.safeAreaInset(edge: .bottom) {
                 VStack(spacing: 10) {
-                    Button { showAdd = true } label: {
-                        Label("Добавить", systemImage: "plus").font(typeface.font(.body, weight: .medium))
-                            .frame(maxWidth: .infinity).padding(16).foregroundStyle(palette.buttonText)
-                            .background(palette.button, in: RoundedRectangle(cornerRadius: 20))
+                    if !showSections {
+                        Button { showAdd = true } label: {
+                            Label("Добавить", systemImage: "plus").font(typeface.font(.body, weight: .medium))
+                                .frame(maxWidth: .infinity).padding(16).foregroundStyle(palette.buttonText)
+                                .background(palette.button, in: RoundedRectangle(cornerRadius: 20))
+                        }
                     }
-                    HStack {
-                        Button { section = .today } label: {
-                            Label("Напоминания", systemImage: "list.bullet").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        Button { showSettings = true } label: {
-                            Label("Настройки", systemImage: "gearshape").frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                    }.font(typeface.font(.subheadline)).foregroundStyle(accent).buttonStyle(.plain)
+                    HStack(spacing: 4) {
+                        navigationItem("Сегодня", symbol: "house", selected: !showSections) { showSections = false }
+                        navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections) { showSections = true }
+                        navigationItem("Настройки", symbol: "gearshape", selected: false) { showSettings = true }
+                    }.buttonStyle(.plain)
                 }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 4)
                     .background(paper.opacity(0.94))
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
@@ -311,6 +312,15 @@ struct HomeView: View {
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
         }; Section("О версии") { Text("Пробная версия 0.8. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+    }
+    private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 4) {
+                Image(systemName: symbol).font(.system(size: 20, weight: selected ? .semibold : .regular))
+                Text(title).font(typeface.font(.caption)).lineLimit(1).minimumScaleFactor(0.75)
+            }.frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(selected ? ink : accent)
+        }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private struct HistoryEntry: Identifiable {
@@ -330,11 +340,14 @@ struct HomeView: View {
         let groups = Dictionary(uniqueKeysWithValues: ReminderSection.allCases.map { kind in
             (kind, store.reminders.filter { kind.matches($0, now: now) })
         })
+        let section = currentSection
         let visible = groups[section] ?? []
         return VStack(alignment: .leading, spacing: 16) {
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                ForEach(ReminderSection.allCases) { kind in
-                    sectionTile(kind, count: kind == .completed ? (groups[kind] ?? []).reduce(0) { $0 + $1.completed.count } : (groups[kind] ?? []).count)
+            if showSections {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    ForEach(ReminderSection.allCases) { kind in
+                        sectionTile(kind, count: kind == .completed ? (groups[kind] ?? []).reduce(0) { $0 + $1.completed.count } : (groups[kind] ?? []).count)
+                    }
                 }
             }
             Text(section.title).font(typeface.font(.title2, weight: .medium)).foregroundStyle(ink)
@@ -343,7 +356,7 @@ struct HomeView: View {
                     Image(systemName: section.symbol).font(.title2).foregroundStyle(accent)
                     Text(section == .completed ? "Пока нет выполненных дел" : "Здесь пока пусто")
                         .font(typeface.font(.body, weight: .medium))
-                    Text(section == .today ? "Добавь напоминание на сегодня или загляни в другие разделы." : "Напоминания появятся здесь автоматически.")
+                    Text(section == .today ? "На сегодня пока ничего не запланировано." : "Напоминания появятся здесь автоматически.")
                         .foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
                     .background(.white, in: RoundedRectangle(cornerRadius: 22))
@@ -384,11 +397,13 @@ struct HomeView: View {
         }.buttonStyle(.plain).accessibilityAddTraits(section == kind ? .isSelected : [])
     }
     private func reminderCard(_ r: Reminder, now: Date) -> some View {
+        let section = currentSection
         let open = r.openOccurrences(at: now)
         let day = Calendar.current.startOfDay(for: now)
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? now
         let due = section == .overdue ? open.last(where: { $0 < day }) : section == .today ? open.last(where: { $0 >= day }) : section == .upcoming ? nil : open.last
-        let next = store.nextDue(r, now: section == .upcoming ? tomorrow : now)
+        let candidate = store.nextDue(r, now: section == .upcoming ? tomorrow : now)
+        let next = section == .today ? candidate.flatMap { $0 < tomorrow ? $0 : nil } : candidate
         let today = r.completed.values.filter { Calendar.current.isDateInToday($0) }.max()
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
