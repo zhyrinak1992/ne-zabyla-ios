@@ -52,6 +52,13 @@ jobs:
               for item in json.loads(contents.read_text()).get("images", []):
                   if "filename" in item:
                       assert (contents.parent / item["filename"]).is_file()
+          for name in ("Blue", "Pink", "Lilac", "Yellow"):
+              png = (root / ("AppIcon" + name + ".appiconset") / "Icon.png").read_bytes()
+              assert png[:8] == b"\x89PNG\r\n\x1a\n"
+              assert struct.unpack_from(">II", png, 16) == (1024, 1024)
+              assert png[25] == 3 and b"tRNS" not in png
+              assert png[png.index(b"IDAT"):] == b[b.index(b"IDAT"):]
+              assert png != b
           ET.parse("Sources/LaunchScreen.storyboard")
           for svg in root.rglob("*.svg"):
               ET.parse(svg)
@@ -87,6 +94,13 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
+              assert info["CFBundleShortVersionString"] == "0.6"
+              alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
+              assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow"}, alternatives
+              for name, metadata in alternatives.items():
+                  assert metadata.get("CFBundleIconFiles"), (name, metadata)
+                  for file in metadata["CFBundleIconFiles"]:
+                      assert any(x.startswith(root + file) for x in ipa.namelist()), (name, file)
               assert "iPhoneOS" in info.get("CFBundleSupportedPlatforms", [])
               assert root + info["CFBundleExecutable"] in ipa.namelist()
               assert root + "Assets.car" in ipa.namelist()

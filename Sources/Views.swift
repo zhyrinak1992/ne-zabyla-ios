@@ -1,13 +1,128 @@
 import SwiftUI
 import UIKit
 
-private let ink = Color(red: 39/255, green: 61/255, blue: 50/255)
-private let accent = Color(red: 67/255, green: 107/255, blue: 87/255)
-private let paper = Color(red: 245/255, green: 241/255, blue: 231/255)
+private struct Palette {
+    let paper: Color, shape: Color, ink: Color, accent: Color, button: Color, buttonText: Color
+    init(paper: UInt32, shape: UInt32, ink: UInt32, accent: UInt32, button: UInt32, buttonText: UInt32) {
+        func color(_ n: UInt32) -> Color {
+            Color(red: Double((n >> 16) & 255) / 255, green: Double((n >> 8) & 255) / 255, blue: Double(n & 255) / 255)
+        }
+        self.paper = color(paper); self.shape = color(shape); self.ink = color(ink)
+        self.accent = color(accent); self.button = color(button); self.buttonText = color(buttonText)
+    }
+}
+private enum AppearanceTheme: String, CaseIterable, Identifiable {
+    case green, blue, pink, lilac, yellow
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .green: return "Зелёная"
+        case .blue: return "Голубая"
+        case .pink: return "Розовая"
+        case .lilac: return "Сиреневая"
+        case .yellow: return "Жёлтая"
+        }
+    }
+    var palette: Palette {
+        switch self {
+        case .green: return Palette(paper: 0xF5F1E7, shape: 0xDCE4D4, ink: 0x273D32, accent: 0x436B57, button: 0x436B57, buttonText: 0xFFFFFF)
+        case .blue: return Palette(paper: 0xF1F6FA, shape: 0xD7E7F1, ink: 0x304F68, accent: 0x416888, button: 0x527C9B, buttonText: 0xFFFFFF)
+        case .pink: return Palette(paper: 0xFCF2F4, shape: 0xF1D9E1, ink: 0x794658, accent: 0x93506B, button: 0xB4778D, buttonText: 0x351525)
+        case .lilac: return Palette(paper: 0xF5F1FA, shape: 0xE5DCF2, ink: 0x594674, accent: 0x715D93, button: 0x8B77AD, buttonText: 0x241735)
+        case .yellow: return Palette(paper: 0xFFF8E3, shape: 0xF9E5A0, ink: 0x65491B, accent: 0x8A641D, button: 0xF4D373, buttonText: 0x513A10)
+        }
+    }
+    var suffix: String { rawValue.prefix(1).uppercased() + String(rawValue.dropFirst()) }
+    var iconName: String? { self == .green ? nil : "AppIcon" + suffix }
+    var previewName: String { "IconPreview" + suffix }
+    var markName: String { self == .green ? "LaunchMark" : "LaunchMark" + suffix }
+}
+
+private struct AppearanceSettings: View {
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @State private var activeIcon: String? = nil
+    @State private var busy = false
+    @State private var errorText: String? = nil
+    private var palette: Palette { theme.palette }
+
+    var body: some View {
+        Form {
+            Section("Тема интерфейса") {
+                ForEach(AppearanceTheme.allCases) { choice in
+                    Button { theme = choice } label: {
+                        HStack(spacing: 14) {
+                            Circle().fill(choice.palette.shape).overlay(Circle().strokeBorder(choice.palette.button, lineWidth: 2)).frame(width: 34, height: 34)
+                            Text(choice.name).foregroundStyle(palette.ink)
+                            Spacer()
+                            if theme == choice { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                        }
+                    }.accessibilityAddTraits(theme == choice ? .isSelected : [])
+                }
+            }
+            Section {
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Предпросмотр").font(.caption).foregroundStyle(palette.accent)
+                    Text("Мои напоминания").font(.headline).foregroundStyle(palette.ink)
+                    HStack { Image(systemName: "checkmark.circle"); Text("Моё напоминание"); Spacer(); Text("08:00") }
+                        .font(.subheadline).foregroundStyle(palette.ink)
+                        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+                    Text("＋ Добавить").font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity).padding(10)
+                        .foregroundStyle(palette.buttonText).background(palette.button, in: RoundedRectangle(cornerRadius: 12))
+                }.padding(14).background(palette.paper, in: RoundedRectangle(cornerRadius: 16))
+            }
+            Section {
+                ForEach(AppearanceTheme.allCases) { choice in
+                    Button { changeIcon(choice) } label: {
+                        HStack(spacing: 14) {
+                            Image(choice.previewName).resizable().scaledToFit().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
+                            Text(choice.name).foregroundStyle(palette.ink)
+                            Spacer()
+                            if activeIcon == choice.iconName { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                        }
+                    }.disabled(busy || !UIApplication.shared.supportsAlternateIcons)
+                        .accessibilityAddTraits(activeIcon == choice.iconName ? .isSelected : [])
+                }
+            } header: {
+                Text("Иконка приложения")
+            } footer: {
+                Text(UIApplication.shared.supportsAlternateIcons ? "Выбирается независимо от темы интерфейса." : "На этом устройстве смена иконок недоступна.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background { BrandBackground() }
+        .tint(palette.accent)
+        .navigationTitle("Оформление")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .onAppear { activeIcon = UIApplication.shared.alternateIconName }
+        .alert("Не удалось сменить иконку", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK") { errorText = nil }
+        } message: { Text(errorText ?? "") }
+    }
+
+    private func changeIcon(_ choice: AppearanceTheme) {
+        guard UIApplication.shared.supportsAlternateIcons, !busy, activeIcon != choice.iconName else { return }
+        busy = true
+        UIApplication.shared.setAlternateIconName(choice.iconName) { error in
+            Task { @MainActor in
+                busy = false
+                activeIcon = UIApplication.shared.alternateIconName
+                if let error { errorText = error.localizedDescription }
+            }
+        }
+    }
+}
 
 // Reuse the exact corner illustrations from the native launch screen.
 // A fixed backdrop, independent of scrolling and excluded from accessibility.
 private struct BrandBackground: View {
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    private var palette: Palette { theme.palette }
+    private var paper: Color { palette.paper }
+    private var ink: Color { palette.ink }
+    private var accent: Color { palette.accent }
+
     var body: some View {
         GeometryReader { geo in
             let topWidth = min(160.0, geo.size.width * 0.41)
@@ -15,12 +130,16 @@ private struct BrandBackground: View {
             ZStack {
                 paper
                 Image("LaunchTop")
+                    .renderingMode(.template)
                     .resizable()
+                    .foregroundStyle(palette.shape)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: topWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Image("LaunchBottom")
+                    .renderingMode(.template)
                     .resizable()
+                    .foregroundStyle(palette.shape)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: bottomWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -33,32 +152,42 @@ private struct BrandBackground: View {
 }
 // Continue the system launch artwork without blocking notification handling.
 struct BrandedSplashView: View {
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    private var palette: Palette { theme.palette }
+    private var paper: Color { palette.paper }
+    private var ink: Color { palette.ink }
+    private var accent: Color { palette.accent }
+
     var body: some View {
         GeometryReader { geo in
             ZStack {
                 paper
                 Image("LaunchTop")
+                    .renderingMode(.template)
                     .resizable()
+                    .foregroundStyle(palette.shape)
                     .scaledToFit()
                     .frame(width: 160, height: 190)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 Image("LaunchBottom")
+                    .renderingMode(.template)
                     .resizable()
+                    .foregroundStyle(palette.shape)
                     .scaledToFit()
                     .frame(width: 270, height: 190)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 VStack(spacing: 14) {
-                    Image("LaunchMark")
+                    Image(theme.markName)
                         .resizable()
                         .scaledToFit()
                         .frame(width: 120, height: 120)
                         .accessibilityHidden(true)
                     Text("Не забыла?")
                         .font(.custom("HelveticaNeue-LightItalic", size: 39, relativeTo: .largeTitle))
-                        .foregroundStyle(Color(red: 48/255, green: 75/255, blue: 57/255))
+                        .foregroundStyle(theme == .green ? Color(red: 48/255, green: 75/255, blue: 57/255) : ink)
                     Text("Ты живи. Я напомню.")
                         .font(.custom("HelveticaNeue-Light", size: 19, relativeTo: .body))
-                        .foregroundStyle(Color(red: 82/255, green: 107/255, blue: 87/255))
+                        .foregroundStyle(theme == .green ? Color(red: 82/255, green: 107/255, blue: 87/255) : accent)
                 }
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.75)
@@ -72,6 +201,12 @@ struct BrandedSplashView: View {
     }
 }
 struct HomeView: View {
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    private var palette: Palette { theme.palette }
+    private var paper: Color { palette.paper }
+    private var ink: Color { palette.ink }
+    private var accent: Color { palette.accent }
+
     @EnvironmentObject var store: ReminderStore
     @State private var draft: Reminder?
     @State private var showAdd = false
@@ -105,20 +240,20 @@ struct HomeView: View {
                     }
                 }.padding(24)
             }.safeAreaInset(edge: .bottom) {
-                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus").font(.body.weight(.medium)).frame(maxWidth: .infinity).padding(18).foregroundStyle(.white).background(accent, in: RoundedRectangle(cornerRadius: 20)) }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 8)
+                Button { showAdd = true } label: { Label("Добавить", systemImage: "plus").font(.body.weight(.medium)).frame(maxWidth: .infinity).padding(18).foregroundStyle(palette.buttonText).background(palette.button, in: RoundedRectangle(cornerRadius: 20)) }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 8)
                     .background(paper.opacity(0.94))
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section("Уведомления") { Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(.footnote) }; Section("Очередь уведомлений") {
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(.footnote) }; Section("Очередь уведомлений") {
             if let count = store.scheduledCount {
                 Text("Запланировано уведомлений: \(count) из 60")
                 if let last = store.lastScheduled { Text("Последнее в очереди: \(last.formatted(date: .abbreviated, time: .shortened))") }
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(.footnote).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.5.2. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.6. Уведомления без звука. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func reminderCard(_ r: Reminder) -> some View {
@@ -144,7 +279,7 @@ struct HomeView: View {
                 if let due {
                     if let s = r.snoozed[r.key(due)], s > Date() { Text("Отложено до \(s.formatted(date: .omitted, time: .shortened))").font(.subheadline).foregroundStyle(accent) }
                     else { Text("Ожидает отметки · \(due.formatted(date: .abbreviated, time: .shortened))").font(.subheadline).foregroundStyle(accent) }
-                    HStack { Button { Task { await store.mark(r.id, due: due, snooze: false) } } label: { Text(r.medication ? "Приняла" : "Готово").frame(maxWidth: .infinity).padding(10).background(accent, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(.white) }; Button { Task { await store.mark(r.id, due: due, snooze: true) } } label: { Text("Через 10 минут").frame(maxWidth: .infinity).padding(10).background(paper, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(accent) } }.font(.subheadline.weight(.medium)).buttonStyle(.plain)
+                    HStack { Button { Task { await store.mark(r.id, due: due, snooze: false) } } label: { Text(r.medication ? "Приняла" : "Готово").frame(maxWidth: .infinity).padding(10).background(palette.button, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(palette.buttonText) }; Button { Task { await store.mark(r.id, due: due, snooze: true) } } label: { Text("Через 10 минут").frame(maxWidth: .infinity).padding(10).background(paper, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(accent) } }.font(.subheadline.weight(.medium)).buttonStyle(.plain)
                 }
                 if let next { Text("Следующее: \(next.formatted(date: .abbreviated, time: .shortened))").font(.caption).foregroundStyle(.secondary) }
                 if due == nil && next == nil && !r.completed.isEmpty { Text("Выполнено").font(.caption).foregroundStyle(accent) }
@@ -153,6 +288,12 @@ struct HomeView: View {
     }
 }
 struct ReminderEditor: View {
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    private var palette: Palette { theme.palette }
+    private var paper: Color { palette.paper }
+    private var ink: Color { palette.ink }
+    private var accent: Color { palette.accent }
+
     @EnvironmentObject var store: ReminderStore
     @Environment(\.dismiss) var dismiss
     @State var reminder: Reminder
