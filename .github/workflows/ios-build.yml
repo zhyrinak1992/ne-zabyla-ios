@@ -80,6 +80,10 @@ jobs:
           test -f "$app/NeZabyla"
           lipo -archs "$app/NeZabyla" | grep -w arm64
           test -f "$app/Assets.car"
+          for name in drop bell morning spark breeze pearl wood piano sun cloud chime wink; do
+            /usr/bin/afinfo "$app/$name.wav"
+          done
+          swift Tests/verify-sounds.swift "$app"
           echo "Device compilation succeeded; signing and real-device tests still required." >> "$GITHUB_STEP_SUMMARY"
       - name: Package IPA for AltStore Classic (unsigned)
         run: |
@@ -98,8 +102,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.8.1"
-              assert info["CFBundleVersion"] == "14"
+              assert info["CFBundleShortVersionString"] == "0.8.2"
+              assert info["CFBundleVersion"] == "15"
               import io, wave
               for name in ("drop.wav", "bell.wav", "morning.wav", "spark.wav", "breeze.wav", "pearl.wav", "wood.wav", "piano.wav", "sun.wav", "cloud.wav", "chime.wav", "wink.wav"):
                   with wave.open(io.BytesIO(ipa.read(root + name))) as audio:

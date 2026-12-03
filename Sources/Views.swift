@@ -1,6 +1,5 @@
 import SwiftUI
 import UIKit
-import AVFoundation
 import AudioToolbox
 
 private struct Palette {
@@ -313,7 +312,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.8.1. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.8.2. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -623,8 +622,7 @@ private struct SoundSettings: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @State private var player: AVAudioPlayer?
-    @State private var previewTask: Task<Void, Never>?
+    @State private var previewing = false
     @State private var message: String?
     @State private var testing = false
 
@@ -646,12 +644,13 @@ private struct SoundSettings: View {
                             }
                         }.frame(minHeight: 40).contentShape(Rectangle())
                     }.buttonStyle(.plain)
+                        .disabled(previewing || testing)
                         .accessibilityAddTraits(store.tone == choice ? .isSelected : [])
                 }
             } header: {
                 Text("Мелодия")
             } footer: {
-                Text("Нажми на мелодию: она сохранится и прозвучит. Предпрослушивание работает даже в беззвучном режиме. Обычные уведомления учитывают настройки iPhone.")
+                Text("Нажми на мелодию, чтобы выбрать и прослушать её. Громкость зависит от системных настроек звука iPhone.")
             }
             Section("Проверка") {
                 if store.tone != .silent && store.soundPermission != .enabled {
@@ -662,7 +661,6 @@ private struct SoundSettings: View {
                     }
                 }
                 Button {
-                    stopPreview()
                     testing = true
                     Task {
                         defer { testing = false }
@@ -672,7 +670,7 @@ private struct SoundSettings: View {
                         } catch { message = error.localizedDescription }
                     }
                 } label: { Label("Проверить уведомление", systemImage: "bell.badge") }
-                .disabled(testing)
+                .disabled(testing || previewing)
                 Text("Выбранный звук применяется ко всем напоминаниям. Системный звук проверяется настоящим уведомлением.")
                     .font(typeface.font(.footnote)).foregroundStyle(.secondary)
             }
@@ -681,27 +679,18 @@ private struct SoundSettings: View {
             .navigationTitle("Звук уведомлений").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
             .task(id: phase) { if phase == .active { await store.refreshSoundPermission() } }
-            .onDisappear { stopPreview() }
             .alert("Звук уведомлений", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
                 Button("OK") { message = nil }
             } message: { Text(message ?? "") }
     }
 
-    private func stopPreview() {
-        previewTask?.cancel()
-        previewTask = nil
-        if let player {
-            player.stop()
-            self.player = nil
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-        }
-    }
-
     private func preview(_ choice: NoticeTone) {
-        stopPreview()
-        guard choice != .silent else { return }
+        guard choice != .silent, !previewing else { return }
         if choice == .system {
-            AudioServicesPlaySystemSound(1007)
+            previewing = true
+            AudioServicesPlaySystemSoundWithCompletion(1007) {
+                Task { @MainActor in previewing = false }
+            }
             return
         }
         guard let filename = choice.filename else { return }
@@ -710,27 +699,17 @@ private struct SoundSettings: View {
             message = "Файл мелодии не найден: " + filename
             return
         }
-        let session = AVAudioSession.sharedInstance()
-        do {
-            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
-            try session.setActive(true)
-            let audio = try AVAudioPlayer(contentsOf: url)
-            player = audio
-            audio.volume = 1
-            guard audio.prepareToPlay(), audio.play() else {
-                stopPreview()
-                message = "Не удалось воспроизвести мелодию."
-                return
-            }
-            previewTask = Task { @MainActor in
-                do { try await Task.sleep(nanoseconds: UInt64((audio.duration + 0.1) * 1_000_000_000)) }
-                catch { return }
-                stopPreview()
-            }
-        } catch {
-            stopPreview()
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
-            message = error.localizedDescription
+        var soundID: SystemSoundID = 0
+        let status = AudioServicesCreateSystemSoundID(url as CFURL, &soundID)
+        guard status == kAudioServicesNoError, soundID != 0 else {
+            message = "Не удалось открыть «" + choice.name + "». Код iOS: " + String(status)
+            return
+        }
+        let id = soundID
+        previewing = true
+        AudioServicesPlaySystemSoundWithCompletion(id) {
+            AudioServicesDisposeSystemSoundID(id)
+            Task { @MainActor in previewing = false }
         }
     }
 }
