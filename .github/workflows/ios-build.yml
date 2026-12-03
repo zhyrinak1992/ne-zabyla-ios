@@ -59,7 +59,9 @@ jobs:
               assert png[25] == 3 and b"tRNS" not in png
               assert png[png.index(b"IDAT"):] == b[b.index(b"IDAT"):]
               assert png != b
-          ET.parse("Sources/LaunchScreen.storyboard")
+          launch = ET.parse("Sources/LaunchScreen.storyboard")
+          assert not list(launch.iter("imageView")), "Static launch must not show a fixed theme"
+          assert not list(launch.iter("label")), "Branding belongs to dynamic themed splash"
           for svg in root.rglob("*.svg"):
               ET.parse(svg)
           print("Branding asset checks passed")
@@ -96,13 +98,16 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.8"
-              assert info["CFBundleVersion"] == "13"
+              assert info["CFBundleShortVersionString"] == "0.8.1"
+              assert info["CFBundleVersion"] == "14"
               import io, wave
               for name in ("drop.wav", "bell.wav", "morning.wav", "spark.wav", "breeze.wav", "pearl.wav", "wood.wav", "piano.wav", "sun.wav", "cloud.wav", "chime.wav", "wink.wav"):
                   with wave.open(io.BytesIO(ipa.read(root + name))) as audio:
                       assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
                       assert 0 < audio.getnframes() / audio.getframerate() < 3
+                      import struct
+                      samples = struct.unpack('<' + 'h' * audio.getnframes(), audio.readframes(audio.getnframes()))
+                      assert max(abs(x) for x in samples) > 1000, name
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
                   assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]

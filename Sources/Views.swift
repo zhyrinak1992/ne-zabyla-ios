@@ -210,7 +210,7 @@ private struct BrandBackground: View {
 }
 // Continue the system launch artwork without blocking notification handling.
 struct BrandedSplashView: View {
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    private let theme = AppearanceTheme(rawValue: UserDefaults.standard.string(forKey: "appearance.theme") ?? "") ?? .green
     private var palette: Palette { theme.palette }
     private var paper: Color { palette.paper }
     private var ink: Color { palette.ink }
@@ -313,7 +313,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.8. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.8.1. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -620,58 +620,117 @@ struct ReminderEditor: View {
 
 private struct SoundSettings: View {
     @EnvironmentObject private var store: ReminderStore
+    @Environment(\.scenePhase) private var phase
     @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @AppStorage("notifications.tone") private var tone: NoticeTone = .silent
     @State private var player: AVAudioPlayer?
-    @State private var previewError = false
+    @State private var previewTask: Task<Void, Never>?
+    @State private var message: String?
+    @State private var testing = false
 
     var body: some View {
         Form {
             Section {
                 ForEach(NoticeTone.allCases) { choice in
-                    HStack(spacing: 12) {
-                        Button {
-                            tone = choice
-                            Task { await store.authorizeAndPlan() }
-                        } label: {
-                            HStack {
-                                Text(choice.name).foregroundStyle(theme.palette.ink)
-                                Spacer()
-                                if tone == choice { Image(systemName: "checkmark").foregroundStyle(theme.palette.accent) }
-                            }.contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(tone == choice ? .isSelected : [])
-                        if choice != .silent {
-                            Button { preview(choice) } label: {
-                                Image(systemName: "play.circle").font(.title2)
-                                    .foregroundStyle(theme.palette.accent)
-                                    .frame(minWidth: 44, minHeight: 44)
-                            }.buttonStyle(.borderless)
-                                .accessibilityLabel("Прослушать " + choice.name)
-                        }
-                    }
+                    Button {
+                        store.selectTone(choice)
+                        preview(choice)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: choice == .silent ? "speaker.slash" : "speaker.wave.2")
+                                .font(.system(size: 16)).foregroundStyle(theme.palette.accent)
+                            Text(choice.name).foregroundStyle(theme.palette.ink)
+                            Spacer()
+                            if store.tone == choice {
+                                Image(systemName: "checkmark").foregroundStyle(theme.palette.accent)
+                            }
+                        }.frame(minHeight: 40).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityAddTraits(store.tone == choice ? .isSelected : [])
                 }
             } header: {
                 Text("Мелодия")
             } footer: {
-                Text("Звук применяется ко всем напоминаниям. Беззвучный режим, Фокусирование и разрешения iPhone имеют приоритет. Системный звук зависит от настроек iOS.")
+                Text("Нажми на мелодию: она сохранится и прозвучит. Предпрослушивание работает даже в беззвучном режиме. Обычные уведомления учитывают настройки iPhone.")
+            }
+            Section("Проверка") {
+                if store.tone != .silent && store.soundPermission != .enabled {
+                    Text("Чтобы уведомления звучали, разреши «Звуки» в настройках iPhone.")
+                        .font(typeface.font(.footnote)).foregroundStyle(.secondary)
+                    Button("Открыть настройки iPhone") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+                Button {
+                    stopPreview()
+                    testing = true
+                    Task {
+                        defer { testing = false }
+                        do {
+                            try await store.testSound()
+                            message = "Через 5 секунд появится пробное уведомление."
+                        } catch { message = error.localizedDescription }
+                    }
+                } label: { Label("Проверить уведомление", systemImage: "bell.badge") }
+                .disabled(testing)
+                Text("Выбранный звук применяется ко всем напоминаниям. Системный звук проверяется настоящим уведомлением.")
+                    .font(typeface.font(.footnote)).foregroundStyle(.secondary)
             }
         }.scrollContentBackground(.hidden).background { BrandBackground() }
             .font(typeface.font(.body)).tint(theme.palette.accent)
             .navigationTitle("Звук уведомлений").navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.hidden, for: .navigationBar)
-            .onDisappear { player?.stop(); player = nil }
-            .alert("Не удалось прослушать звук", isPresented: $previewError) { Button("OK") {} }
+            .task(id: phase) { if phase == .active { await store.refreshSoundPermission() } }
+            .onDisappear { stopPreview() }
+            .alert("Звук уведомлений", isPresented: Binding(get: { message != nil }, set: { if !$0 { message = nil } })) {
+                Button("OK") { message = nil }
+            } message: { Text(message ?? "") }
+    }
+
+    private func stopPreview() {
+        previewTask?.cancel()
+        previewTask = nil
+        if let player {
+            player.stop()
+            self.player = nil
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
     }
 
     private func preview(_ choice: NoticeTone) {
-        player?.stop()
-        if choice == .system { AudioServicesPlaySystemSound(1007); return }
-        guard let file = choice.filename, let url = Bundle.main.url(forResource: file, withExtension: nil) else { previewError = true; return }
+        stopPreview()
+        guard choice != .silent else { return }
+        if choice == .system {
+            AudioServicesPlaySystemSound(1007)
+            return
+        }
+        guard let filename = choice.filename else { return }
+        let resource = (filename as NSString).deletingPathExtension
+        guard let url = Bundle.main.url(forResource: resource, withExtension: "wav") else {
+            message = "Файл мелодии не найден: " + filename
+            return
+        }
+        let session = AVAudioSession.sharedInstance()
         do {
-            try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
-            player = try AVAudioPlayer(contentsOf: url)
-            player?.play()
-        } catch { previewError = true }
+            try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            try session.setActive(true)
+            let audio = try AVAudioPlayer(contentsOf: url)
+            player = audio
+            audio.volume = 1
+            guard audio.prepareToPlay(), audio.play() else {
+                stopPreview()
+                message = "Не удалось воспроизвести мелодию."
+                return
+            }
+            previewTask = Task { @MainActor in
+                do { try await Task.sleep(nanoseconds: UInt64((audio.duration + 0.1) * 1_000_000_000)) }
+                catch { return }
+                stopPreview()
+            }
+        } catch {
+            stopPreview()
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            message = error.localizedDescription
+        }
     }
 }

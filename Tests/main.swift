@@ -117,3 +117,14 @@ sectionTask.enabled = false
 check(ReminderSection.all.matches(sectionTask, now: dt(28,10), calendar: c), "All includes disabled")
 check(NoticeTone.allCases.compactMap(\.filename).count == 12, "Twelve custom notification sounds")
 check(NoticeTone.silent.filename == nil, "Silent default has no sound file")
+
+let toneSuite = "NeZabylaToneTest-" + UUID().uuidString
+let toneDefaults = UserDefaults(suiteName: toneSuite)!
+check(NoticeTone.load(from: toneDefaults) == .silent, "Silent on first installation")
+for tone in NoticeTone.allCases {
+    tone.persist(to: toneDefaults)
+    check(NoticeTone.load(from: UserDefaults(suiteName: toneSuite)!) == tone, "Persist tone " + tone.rawValue)
+}
+toneDefaults.set("unknown", forKey: NoticeTone.preferenceKey)
+check(NoticeTone.load(from: toneDefaults) == .silent, "Unknown tone falls back to silent")
+toneDefaults.removePersistentDomain(forName: toneSuite)

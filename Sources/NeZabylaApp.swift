@@ -7,6 +7,38 @@ import CoreText
     static let shared = ReminderStore()
     @Published private(set) var reminders: [Reminder] = []
     @Published var warning: String? = nil
+    @Published private(set) var tone: NoticeTone = .selected
+    @Published private(set) var soundPermission: UNNotificationSetting = .notSupported
+    private let testID = "nezabyla.sound-test"
+    func selectTone(_ choice: NoticeTone) {
+        choice.persist()
+        tone = choice
+        dirty = true
+        center.removePendingNotificationRequests(withIdentifiers: [testID])
+        Task { await authorizeAndPlan() }
+    }
+    func refreshSoundPermission() async {
+        soundPermission = await center.notificationSettings().soundSetting
+    }
+    private func notificationSound(_ choice: NoticeTone) -> UNNotificationSound? {
+        if choice == .system { return .default }
+        return choice.filename.map { UNNotificationSound(named: UNNotificationSoundName(rawValue: $0)) }
+    }
+    func testSound() async throws {
+        await authorizeAndPlan()
+        let settings = await center.notificationSettings()
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral else {
+            throw NSError(domain: "NeZabyla", code: 1, userInfo: [NSLocalizedDescriptionKey: "Разреши уведомления в настройках iPhone."])
+        }
+        guard tone == .silent || settings.soundSetting == .enabled else {
+            throw NSError(domain: "NeZabyla", code: 2, userInfo: [NSLocalizedDescriptionKey: "Включи «Звуки» в настройках уведомлений iPhone."])
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Не забыла?"
+        content.body = "Проверка уведомления"
+        content.sound = notificationSound(tone)
+        try await center.add(UNNotificationRequest(identifier: testID, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)))
+    }
     @Published private(set) var scheduledCount: Int? = nil
     @Published private(set) var lastScheduled: Date? = nil
     private let center = UNUserNotificationCenter.current()
@@ -25,11 +57,15 @@ import CoreText
     func setEnabled(_ id: UUID, _ enabled: Bool) { if let i = reminders.firstIndex(where: { $0.id == id }) { reminders[i].enabled = enabled; save(); Task { await authorizeAndPlan() } } }
     func authorizeAndPlan() async {
         let settings = await center.notificationSettings()
-        if settings.authorizationStatus == .notDetermined { do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) } catch { warning = error.localizedDescription } }
+        if settings.authorizationStatus == .notDetermined || (tone != .silent && settings.soundSetting == .notSupported && settings.authorizationStatus != .denied) {
+            do { _ = try await center.requestAuthorization(options: [.alert, .badge, .sound]) }
+            catch { warning = error.localizedDescription }
+        }
         let status = await center.notificationSettings()
+        soundPermission = status.soundSetting
         if status.authorizationStatus == .denied { warning = "Уведомления отключены. Разрешите их в настройках iPhone." }
         else if status.lockScreenSetting == .disabled { warning = "Показ на заблокированном экране выключен в настройках iPhone." }
-        else if NoticeTone.selected != .silent && status.soundSetting == .disabled { warning = "Звук уведомлений отключён в настройках iPhone." }
+        else if tone != .silent && status.soundSetting != .enabled { warning = "Звук уведомлений отключён в настройках iPhone." }
         else { warning = nil }
         await replan()
     }
@@ -59,13 +95,13 @@ import CoreText
         while dirty {
             dirty = false
             let snapshot = reminders
-            let tone = NoticeTone.selected
+            let tone = self.tone
             let plan = Planner.plan(snapshot, now: Date())
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
             let wanted = Set(plan.map(\.id))
             let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.identifier, $0) })
-            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { !wanted.contains($0) })
+            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && !wanted.contains($0) })
             // Keep unchanged pending requests; do not reset their countdown.
             for n in plan {
                 if dirty { break }
@@ -74,8 +110,7 @@ import CoreText
                 guard delay > 0 else { continue }
                 let content = UNMutableNotificationContent()
                 content.title = "Не забыла?"
-                if tone == .system { content.sound = .default }
-                else if let file = tone.filename { content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: file)) }
+                content.sound = notificationSound(tone)
                 content.body = r.body(at: n.index)
                 if !r.medication && r.rule != .once {
                     content.subtitle = n.occurrence.formatted(date: .abbreviated, time: .shortened)
@@ -97,8 +132,9 @@ import CoreText
             if dirty { continue }
             let pending = await center.pendingNotificationRequests()
             if dirty { continue }
-            scheduledCount = pending.count
-            lastScheduled = pending.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
+            let reminderRequests = pending.filter { $0.identifier != testID }
+            scheduledCount = reminderRequests.count
+            lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
         }
     }
 }
@@ -154,7 +190,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 }
                 .task(id: phase) {
                     guard phase == .active else { return }
-                    await store.replan()
+                    await store.authorizeAndPlan()
                     while !Task.isCancelled {
                         do { try await Task.sleep(nanoseconds: 300_000_000_000) } catch { break }
                         guard !Task.isCancelled else { break }

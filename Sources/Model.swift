@@ -230,8 +230,12 @@ enum NoticeTone: String, CaseIterable, Identifiable {
         }
     }
     var filename: String? { self == .silent || self == .system ? nil : rawValue + ".wav" }
-    static var selected: NoticeTone {
-        NoticeTone(rawValue: UserDefaults.standard.string(forKey: preferenceKey) ?? "") ?? .silent
+    static var selected: NoticeTone { load(from: .standard) }
+    static func load(from defaults: UserDefaults) -> NoticeTone {
+        NoticeTone(rawValue: defaults.string(forKey: preferenceKey) ?? "") ?? .silent
+    }
+    func persist(to defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.preferenceKey)
     }
 }
 
