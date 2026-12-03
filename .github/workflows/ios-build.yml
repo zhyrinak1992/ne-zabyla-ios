@@ -102,8 +102,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.8.3"
-              assert info["CFBundleVersion"] == "16"
+              assert info["CFBundleShortVersionString"] == "0.8.4"
+              assert info["CFBundleVersion"] == "17"
               import io, wave, hashlib
               sound_digests = set()
               for name in ("drop.wav", "bell.wav", "morning.wav", "spark.wav", "breeze.wav", "pearl.wav", "wood.wav", "piano.wav", "sun.wav", "cloud.wav", "chime.wav", "wink.wav"):
@@ -112,10 +112,10 @@ jobs:
                   with wave.open(io.BytesIO(payload)) as audio:
                       assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
                       assert audio.getframerate() == 22050
-                      assert 1.7 < audio.getnframes() / audio.getframerate() < 2.5
+                      assert 0.7 < audio.getnframes() / audio.getframerate() < 1.6
                       import struct
                       samples = struct.unpack('<' + 'h' * audio.getnframes(), audio.readframes(audio.getnframes()))
-                      assert 26000 <= max(abs(x) for x in samples) <= 28000, name
+                      assert 24000 <= max(abs(x) for x in samples) <= 25000, name
                       assert max(abs(x) for x in samples[-220:]) < 1000, name
               assert len(sound_digests) == 12, 'Each melody must be distinct'
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):

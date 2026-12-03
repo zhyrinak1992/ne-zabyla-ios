@@ -222,7 +222,7 @@ enum NoticeTone: String, CaseIterable, Identifiable {
         case .breeze: return "Ветерок"
         case .pearl: return "Жемчужинка"
         case .wood: return "Деревянный стук"
-        case .piano: return "Нежные клавиши"
+        case .piano: return "Нежная калимба"
         case .sun: return "Солнышко"
         case .cloud: return "Облачко"
         case .chime: return "Перезвон"
