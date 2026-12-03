@@ -102,16 +102,22 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.8.2"
-              assert info["CFBundleVersion"] == "15"
-              import io, wave
+              assert info["CFBundleShortVersionString"] == "0.8.3"
+              assert info["CFBundleVersion"] == "16"
+              import io, wave, hashlib
+              sound_digests = set()
               for name in ("drop.wav", "bell.wav", "morning.wav", "spark.wav", "breeze.wav", "pearl.wav", "wood.wav", "piano.wav", "sun.wav", "cloud.wav", "chime.wav", "wink.wav"):
-                  with wave.open(io.BytesIO(ipa.read(root + name))) as audio:
+                  payload = ipa.read(root + name)
+                  sound_digests.add(hashlib.sha256(payload).hexdigest())
+                  with wave.open(io.BytesIO(payload)) as audio:
                       assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
-                      assert 0 < audio.getnframes() / audio.getframerate() < 3
+                      assert audio.getframerate() == 22050
+                      assert 1.7 < audio.getnframes() / audio.getframerate() < 2.5
                       import struct
                       samples = struct.unpack('<' + 'h' * audio.getnframes(), audio.readframes(audio.getnframes()))
-                      assert max(abs(x) for x in samples) > 1000, name
+                      assert 26000 <= max(abs(x) for x in samples) <= 28000, name
+                      assert max(abs(x) for x in samples[-220:]) < 1000, name
+              assert len(sound_digests) == 12, 'Each melody must be distinct'
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
                   assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
