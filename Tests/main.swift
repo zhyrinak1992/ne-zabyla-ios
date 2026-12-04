@@ -115,7 +115,7 @@ check(!ReminderSection.overdue.matches(sectionTask, now: dt(28,10), calendar: c)
 check(ReminderSection.today.matches(sectionTask, now: dt(28,10), calendar: c), "Today includes completion today")
 sectionTask.enabled = false
 check(ReminderSection.all.matches(sectionTask, now: dt(28,10), calendar: c), "All includes disabled")
-check(NoticeTone.allCases.compactMap(\.filename).count == 12, "Twelve custom notification sounds")
+check(NoticeTone.allCases.compactMap(\.filename) == ["air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"], "Exactly six approved custom sounds")
 check(NoticeTone.silent.filename == nil, "Silent default has no sound file")
 
 let toneSuite = "NeZabylaToneTest-" + UUID().uuidString
@@ -125,6 +125,9 @@ for tone in NoticeTone.allCases {
     tone.persist(to: toneDefaults)
     check(NoticeTone.load(from: UserDefaults(suiteName: toneSuite)!) == tone, "Persist tone " + tone.rawValue)
 }
+toneDefaults.set("bell", forKey: NoticeTone.preferenceKey)
+check(NoticeTone.load(from: toneDefaults) == .silent, "Retired custom sound becomes silent")
+check(toneDefaults.string(forKey: NoticeTone.preferenceKey) == "silent", "Retired choice migration persisted")
 toneDefaults.set("unknown", forKey: NoticeTone.preferenceKey)
 check(NoticeTone.load(from: toneDefaults) == .silent, "Unknown tone falls back to silent")
 toneDefaults.removePersistentDomain(forName: toneSuite)

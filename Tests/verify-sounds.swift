@@ -2,7 +2,7 @@ import Foundation
 import AVFoundation
 
 let bundle = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
-let names = ["drop", "bell", "morning", "spark", "breeze", "pearl", "wood", "piano", "sun", "cloud", "chime", "wink"]
+let names = ["air", "calm", "phone", "lockscreen", "reminder", "message"]
 for name in names {
     let url = bundle.appendingPathComponent(name + ".wav")
     let audio = try AVAudioFile(forReading: url)
@@ -16,4 +16,4 @@ for name in names {
     precondition(peak > 0.03, "Silent audio " + name)
     print("Decoded " + name + " peak=" + String(peak))
 }
-print("All 12 packaged custom sounds decoded by Apple AVFoundation; audible playback requires iPhone test.")
+print("All six packaged approved sounds decoded by Apple AVFoundation; audible playback requires iPhone test.")

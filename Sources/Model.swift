@@ -208,31 +208,31 @@ struct Planner {
 }
 
 enum NoticeTone: String, CaseIterable, Identifiable {
-    case silent, system, drop, bell, morning, spark, breeze, pearl, wood, piano, sun, cloud, chime, wink
+    case silent, system, air, calm, phone, lockscreen, reminder, message
     static let preferenceKey = "notifications.tone"
     var id: String { rawValue }
     var name: String {
         switch self {
         case .silent: return "Без звука"
         case .system: return "Системный"
-        case .drop: return "Капелька"
-        case .bell: return "Колокольчик"
-        case .morning: return "Утро"
-        case .spark: return "Искорка"
-        case .breeze: return "Ветерок"
-        case .pearl: return "Жемчужинка"
-        case .wood: return "Деревянный стук"
-        case .piano: return "Нежная калимба"
-        case .sun: return "Солнышко"
-        case .cloud: return "Облачко"
-        case .chime: return "Перезвон"
-        case .wink: return "Подмигивание"
+        case .air: return "Воздух"
+        case .calm: return "Спокойный"
+        case .phone: return "Телефонный"
+        case .lockscreen: return "Экран блокировки"
+        case .reminder: return "Двухнотное напоминание"
+        case .message: return "Входящее сообщение"
         }
     }
     var filename: String? { self == .silent || self == .system ? nil : rawValue + ".wav" }
     static var selected: NoticeTone { load(from: .standard) }
     static func load(from defaults: UserDefaults) -> NoticeTone {
-        NoticeTone(rawValue: defaults.string(forKey: preferenceKey) ?? "") ?? .silent
+        let saved = defaults.string(forKey: preferenceKey) ?? ""
+        if let choice = NoticeTone(rawValue: saved) { return choice }
+        // Old custom sounds were explicitly rejected. Do not select a new sound without the user's action.
+        if ["drop", "bell", "morning", "spark", "breeze", "pearl", "wood", "piano", "sun", "cloud", "chime", "wink"].contains(saved) {
+            NoticeTone.silent.persist(to: defaults)
+        }
+        return .silent
     }
     func persist(to defaults: UserDefaults = .standard) {
         defaults.set(rawValue, forKey: Self.preferenceKey)

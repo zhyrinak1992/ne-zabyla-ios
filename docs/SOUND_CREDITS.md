@@ -1,10 +1,10 @@
-# Natural notification sounds (v0.8.4)
-All 12 custom tones are new arrangements of acoustic instrument recordings, not Apple's proprietary notification sounds. Sources are CC0-1.0; redistribution and commercial use are permitted.
-- VSCO 2 Community Edition, Versilian Studios (Sam Gossner and Simon Dalzell; sample cutting Elan Hickler/Soundemote), https://github.com/sgossner/VSCO-2-CE, https://versilian-studios.com/vsco-community/ — CC0 1.0.
-  - Percussion/Glock/glock_medium_C5.wav — source Git blob db079c70946137f543820b6a6ac023d0afaac47c. Used in bell, spark, chime.
-  - Percussion/Marimba/Marimba_hit_Outrigger_G4_loud_01.wav — source Git blob 3c6ea81532f6924112581140e8f530e6cc45739d. Used in wood, sun, morning.
-- Versilian Community Sample Library, Versilian Studios, https://github.com/sgossner/VCSL — CC0 1.0.
-  - Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C5_v2_RR1.wav — source Git blob b70f08e86b506b0f9df03a47a6ba34669e41328b. Used in drop, breeze, cloud.
-  - Idiophones/Plucked Idiophones/Kalimba, Kenya/Mbira6_Normal_MainSpirit_A4_k1_vl3_rr2.wav — source Git blob 640928dd87d9daef984fdd69ece3f5fe2dca10ec. Used in pearl, piano, wink.
-License: https://creativecommons.org/publicdomain/zero/1.0/
-Processing: PCM decode, mono downmix, onset trim, band-limited pitch shifting and resampling, short original 2–3 note motifs with overlapping natural decays, soft end fades, peak normalization to 24500/32768. Output 22050 Hz 16-bit mono PCM WAV, 0.78–1.45 seconds. No additive synthesizer or artificial reverb. The exported WAVs are committed directly; build does not depend on fetching external samples.
+# Approved notification sounds (v0.8.5, build 18)
+The owner approved these exact six recordings after listening. No substitute recordings, synthesized variants, or Apple sound copies.
+- Воздух (air): exact previously approved original Air MP3 generated for this project, SHA256 2f9e55afa0c155e5e0ccf174b3e70b9aeea02a5fd03f8d1aca2e5ac81c9cc1ff, committed at SoundSources/air.mp3.
+- Спокойный (calm): https://sfxmint.com/sounds/ui-chime-86 — https://sfxmint.com/dl/ui-chime-86.mp3
+- Телефонный (phone): https://sfxmint.com/sounds/ui-chime-89 — https://sfxmint.com/dl/ui-chime-89.mp3
+- Экран блокировки (lockscreen): https://sfxmint.com/sounds/ui-chime-88 — https://sfxmint.com/dl/ui-chime-88.mp3
+- Двухнотное напоминание (reminder): https://sfxmint.com/sounds/ui-chime-92 — https://sfxmint.com/dl/ui-chime-92.mp3
+- Входящее сообщение (message): https://sfxmint.com/sounds/ui-chime-107 — https://sfxmint.com/dl/ui-chime-107.mp3
+SFXMint labels these five files CC0 1.0, AI-generated; commercial use, redistribution and modification permitted. License https://creativecommons.org/publicdomain/zero/1.0/.
+Conversion only: Apple afconvert to 16-bit mono PCM WAV 22050 Hz (the format previously tested successfully on iPhone). No changes in composition, trimming, pitch or gain. Source audio archive records checksums; pin all successfully fetched MP3 originals in the repository after first verified fetch so later builds don't depend on the site.
