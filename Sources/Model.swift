@@ -52,7 +52,7 @@ struct Reminder: Codable, Identifiable {
                 return "\(label) в \(time)"
             }.joined(separator: ", ")
         }
-        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .days: return "Интервал: \(interval) дн. в \(t)"; case .weeks: return "Интервал: \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
+        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .days: return interval == 1 ? "Каждый день в \(t)" : "Каждые \(interval) дн. в \(t)"; case .weeks: return interval == 1 ? "Каждую неделю в \(t)" : "Каждые \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
     }
     func key(_ date: Date) -> String { String(Int(date.timeIntervalSince1970.rounded())) }
     func occurrences(from: Date, through: Date, calendar c: Calendar = .current) -> [Date] {
@@ -204,5 +204,75 @@ struct Planner {
             for n in round.sorted(by: earlier) { add(n) }
         }
         return chosen.sorted(by: earlier)
+    }
+}
+
+enum NoticeTone: String, CaseIterable, Identifiable {
+    case silent, system, air, calm, phone, lockscreen, reminder, message
+    static let preferenceKey = "notifications.tone"
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .silent: return "Без звука"
+        case .system: return "Системный"
+        case .air: return "Воздух"
+        case .calm: return "Спокойный"
+        case .phone: return "Телефонный"
+        case .lockscreen: return "Экран блокировки"
+        case .reminder: return "Двухнотное напоминание"
+        case .message: return "Входящее сообщение"
+        }
+    }
+    var filename: String? { self == .silent || self == .system ? nil : rawValue + ".wav" }
+    static var selected: NoticeTone { load(from: .standard) }
+    static func load(from defaults: UserDefaults) -> NoticeTone {
+        let saved = defaults.string(forKey: preferenceKey) ?? ""
+        if let choice = NoticeTone(rawValue: saved) { return choice }
+        // Old custom sounds were explicitly rejected. Do not select a new sound without the user's action.
+        if ["drop", "bell", "morning", "spark", "breeze", "pearl", "wood", "piano", "sun", "cloud", "chime", "wink"].contains(saved) {
+            NoticeTone.silent.persist(to: defaults)
+        }
+        return .silent
+    }
+    func persist(to defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.preferenceKey)
+    }
+}
+
+enum ReminderSection: String, CaseIterable, Identifiable {
+    case today, upcoming, overdue, completed, all
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .today: return "Сегодня"
+        case .upcoming: return "Предстоящие"
+        case .overdue: return "Просроченные"
+        case .completed: return "Выполненные"
+        case .all: return "Все напоминания"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .today: return "calendar"
+        case .upcoming: return "calendar.badge.clock"
+        case .overdue: return "clock.badge.exclamationmark"
+        case .completed: return "checkmark.circle"
+        case .all: return "tray.full"
+        }
+    }
+    func matches(_ r: Reminder, now: Date, calendar c: Calendar = .current) -> Bool {
+        let start = c.startOfDay(for: now)
+        let tomorrow = c.date(byAdding: .day, value: 1, to: start) ?? start
+        switch self {
+        case .all: return true
+        case .completed: return !r.completed.isEmpty
+        case .today:
+            return !r.occurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).isEmpty ||
+                r.completed.values.contains { c.isDate($0, inSameDayAs: now) }
+        case .overdue: return r.openOccurrences(at: now, calendar: c).contains { $0 < start }
+        case .upcoming:
+            let end = c.date(byAdding: .day, value: 366, to: now) ?? now
+            return r.occurrences(from: tomorrow, through: end, calendar: c).contains { r.completed[r.key($0)] == nil }
+        }
     }
 }

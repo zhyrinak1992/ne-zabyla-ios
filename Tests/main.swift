@@ -84,3 +84,50 @@ var quietMed = Reminder(); quietMed.start = friday; quietMed.rule = .daily; quie
 check(quietMed.applyAction(due: friday, now: dt(28,7,55), snooze: true, calendar: c), "Manual medication snooze accepted before next occurrence")
 let medPlan = Planner.plan([quietMed], now: dt(28,7,56), calendar: c)
 check(!medPlan.contains { $0.occurrence == friday } && medPlan.contains { $0.fire == dt(28,8) }, "Manual snooze cannot cross next medication occurrence")
+
+var customIntervalTask = Reminder()
+customIntervalTask.start = dt(1,14)
+customIntervalTask.rule = .days
+customIntervalTask.interval = 17
+let customFirst = customIntervalTask.start
+let customSecond = c.date(byAdding: .day, value: 17, to: customFirst)!
+let customThird = c.date(byAdding: .day, value: 34, to: customFirst)!
+check(customIntervalTask.occurrences(from: customFirst, through: customThird, calendar: c) == [customFirst, customSecond, customThird], "Custom 17-day cadence across months")
+check(customIntervalTask.applyAction(due: customFirst, now: customFirst.addingTimeInterval(3600), snooze: false, calendar: c), "Complete custom occurrence late")
+check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(3600), calendar: c).first?.fire == customSecond, "Custom next date remains anchored")
+let customRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(customIntervalTask))
+check(customRestored.rule == .days && customRestored.interval == 17, "Custom interval survives persistence")
+customIntervalTask.interval = 365
+let annualNext = c.date(byAdding: .day, value: 365, to: customFirst)!
+check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(3600), calendar: c).first?.fire == annualNext, "Maximum custom day interval is planned")
+customIntervalTask.rule = .weeks
+customIntervalTask.interval = 2
+check(customIntervalTask.occurrences(from: customFirst, through: c.date(byAdding: .day, value: 14, to: customFirst)!, calendar: c).count == 2, "Existing weekly recurrence unchanged")
+
+var sectionTask = Reminder()
+sectionTask.start = dt(27,8)
+check(ReminderSection.today.matches(sectionTask, now: dt(27,7), calendar: c), "Today contains pending reminder")
+check(ReminderSection.overdue.matches(sectionTask, now: dt(28,9), calendar: c), "Overdue contains yesterday unfinished")
+check(ReminderSection.upcoming.matches(sectionTask, now: dt(26,9), calendar: c), "Upcoming contains future day")
+check(sectionTask.applyAction(due: sectionTask.start, now: dt(28,9), snooze: false, calendar: c), "Complete overdue occurrence")
+check(ReminderSection.completed.matches(sectionTask, now: dt(28,10), calendar: c), "Completed includes history")
+check(!ReminderSection.overdue.matches(sectionTask, now: dt(28,10), calendar: c), "Completed is no longer overdue")
+check(ReminderSection.today.matches(sectionTask, now: dt(28,10), calendar: c), "Today includes completion today")
+sectionTask.enabled = false
+check(ReminderSection.all.matches(sectionTask, now: dt(28,10), calendar: c), "All includes disabled")
+check(NoticeTone.allCases.compactMap(\.filename) == ["air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"], "Exactly six approved custom sounds")
+check(NoticeTone.silent.filename == nil, "Silent default has no sound file")
+
+let toneSuite = "NeZabylaToneTest-" + UUID().uuidString
+let toneDefaults = UserDefaults(suiteName: toneSuite)!
+check(NoticeTone.load(from: toneDefaults) == .silent, "Silent on first installation")
+for tone in NoticeTone.allCases {
+    tone.persist(to: toneDefaults)
+    check(NoticeTone.load(from: UserDefaults(suiteName: toneSuite)!) == tone, "Persist tone " + tone.rawValue)
+}
+toneDefaults.set("bell", forKey: NoticeTone.preferenceKey)
+check(NoticeTone.load(from: toneDefaults) == .silent, "Retired custom sound becomes silent")
+check(toneDefaults.string(forKey: NoticeTone.preferenceKey) == "silent", "Retired choice migration persisted")
+toneDefaults.set("unknown", forKey: NoticeTone.preferenceKey)
+check(NoticeTone.load(from: toneDefaults) == .silent, "Unknown tone falls back to silent")
+toneDefaults.removePersistentDomain(forName: toneSuite)

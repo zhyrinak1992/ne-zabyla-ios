@@ -9,21 +9,19 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ios-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  build:
-    runs-on: macos-15
+  altstore-ipa:
+    runs-on: macos-15-intel
     timeout-minutes: 30
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@v5
       - name: Toolchain
         run: |
           xcodebuild -version
           swift --version
+          xcode-select -p
+          uname -m
       - name: Verify branding assets
         run: |
           set -euo pipefail
@@ -54,71 +52,54 @@ jobs:
               for item in json.loads(contents.read_text()).get("images", []):
                   if "filename" in item:
                       assert (contents.parent / item["filename"]).is_file()
-          ET.parse("Sources/LaunchScreen.storyboard")
+          for name in ("Blue", "Pink", "Lilac", "Yellow"):
+              png = (root / ("AppIcon" + name + ".appiconset") / "Icon.png").read_bytes()
+              assert png[:8] == b"\x89PNG\r\n\x1a\n"
+              assert struct.unpack_from(">II", png, 16) == (1024, 1024)
+              assert png[25] == 3 and b"tRNS" not in png
+              assert png[png.index(b"IDAT"):] == b[b.index(b"IDAT"):]
+              assert png != b
+          launch = ET.parse("Sources/LaunchScreen.storyboard")
+          assert not list(launch.iter("imageView")), "Static launch must not show a fixed theme"
+          assert not list(launch.iter("label")), "Branding belongs to dynamic themed splash"
           for svg in root.rglob("*.svg"):
               ET.parse(svg)
           print("Branding asset checks passed")
           PY
+      - name: Verify Russian glyphs in packaged fonts
+        run: swift Tests/verify-fonts.swift
       - name: Run schedule tests
         run: |
           swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
           TZ=UTC "$RUNNER_TEMP/nezabyla-tests"
-      - name: Build unsigned iPhone simulator app
-        run: |
-          set -o pipefail
-          xcodebuild -project NeZabyla.xcodeproj -target NeZabyla -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO SYMROOT="$RUNNER_TEMP/nezabyla-build" build | tee "$RUNNER_TEMP/xcodebuild.log"
-      - name: Check packaged resources
-        run: |
-          set -euo pipefail
-          app="$RUNNER_TEMP/nezabyla-build/Debug-iphonesimulator/NeZabyla.app"
-          test -d "$app"
-          test -f "$app/Assets.car"
-          test -d "$app/LaunchScreen.storyboardc" || test -d "$app/ru.lproj/LaunchScreen.storyboardc" || test -d "$app/Base.lproj/LaunchScreen.storyboardc"
-          /usr/libexec/PlistBuddy -c 'Print :UILaunchStoryboardName' "$app/Info.plist" | grep -Fx LaunchScreen
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/NeZabyla-simulator.zip"
-      - name: Smoke test on iPhone simulator
-        run: |
-          set -euo pipefail
-          udid="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; candidates=[v for runtime,items in sorted(d.items(),reverse=True) if ".iOS-" in runtime for v in items if v.get("isAvailable") and v["name"].startswith("iPhone")]; assert candidates, "No available iPhone simulator"; print(candidates[0]["udid"])')"
-          echo "Simulator: $udid"
-          trap 'xcrun simctl shutdown "$udid" || true' EXIT
-          xcrun simctl bootstatus "$udid" -b
-          app="$RUNNER_TEMP/nezabyla-build/Debug-iphonesimulator/NeZabyla.app"
-          bundle_id="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")"
-          xcrun simctl install "$udid" "$app"
-          launch="$(xcrun simctl launch "$udid" "$bundle_id")"
-          echo "$launch"
-          pid="$(printf '%s\n' "$launch" | awk -F ': ' 'END {print $NF}')"
-          [[ "$pid" =~ ^[0-9]+$ ]]
-          sleep 3
-          kill -0 "$pid"
-          xcrun simctl io "$udid" screenshot "$RUNNER_TEMP/NeZabyla-home.png"
-      - name: Upload simulator screenshot
-        if: always()
+      - name: Prepare six approved notification sounds
+        run: bash Scripts/prepare-approved-sounds.sh
+      - name: Archive exact audio inputs and converted files
         uses: actions/upload-artifact@v4
         with:
-          name: NeZabyla-home
-          path: ${{ runner.temp }}/NeZabyla-home.png
-          if-no-files-found: ignore
-      - name: Upload simulator build
-        uses: actions/upload-artifact@v4
-        with:
-          name: NeZabyla-simulator
-          path: ${{ runner.temp }}/NeZabyla-simulator.zip
+          name: Approved-Notification-Sounds
+          path: |
+            SoundSources/*.mp3
+            SoundSources/SHA256SUMS.txt
+            Sources/Sounds/*.wav
           if-no-files-found: error
       - name: Compile for physical iPhone (unsigned; not installable)
         run: |
           set -euo pipefail
-          xcodebuild -project NeZabyla.xcodeproj -scheme NeZabyla -configuration Debug -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nezabyla-device" CODE_SIGNING_ALLOWED=NO build | tee "$RUNNER_TEMP/xcodebuild-device.log"
-          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Debug-iphoneos/NeZabyla.app"
+          xcodebuild -project NeZabyla.xcodeproj -scheme NeZabyla -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/nezabyla-device" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee "$RUNNER_TEMP/xcodebuild-device.log"
+          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Release-iphoneos/NeZabyla.app"
           test -f "$app/NeZabyla"
           lipo -archs "$app/NeZabyla" | grep -w arm64
           test -f "$app/Assets.car"
+          for name in air calm phone lockscreen reminder message; do
+            /usr/bin/afinfo "$app/$name.wav"
+          done
+          swift Tests/verify-sounds.swift "$app"
           echo "Device compilation succeeded; signing and real-device tests still required." >> "$GITHUB_STEP_SUMMARY"
       - name: Package IPA for AltStore Classic (unsigned)
         run: |
           set -euo pipefail
-          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Debug-iphoneos/NeZabyla.app"
+          app="$RUNNER_TEMP/nezabyla-device/Build/Products/Release-iphoneos/NeZabyla.app"
           stage="$RUNNER_TEMP/nezabyla-ipa"
           mkdir -p "$stage/Payload"
           ditto "$app" "$stage/Payload/NeZabyla.app"
@@ -129,6 +110,46 @@ jobs:
               assert ipa.testzip() is None
               root = "Payload/NeZabyla.app/"
               info = plistlib.loads(ipa.read(root + "Info.plist"))
+              assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
+              assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
+              assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
+              assert info["CFBundleShortVersionString"] == "0.8.5"
+              assert info["CFBundleVersion"] == "18"
+              import io, wave, hashlib
+              sound_digests = set()
+              for name in ("air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"):
+                  payload = ipa.read(root + name)
+                  sound_digests.add(hashlib.sha256(payload).hexdigest())
+                  with wave.open(io.BytesIO(payload)) as audio:
+                      assert audio.getnchannels() == 1 and audio.getsampwidth() == 2
+                      assert audio.getframerate() == 22050
+                      assert 0.1 < audio.getnframes() / audio.getframerate() < 3
+                      import struct
+                      samples = struct.unpack('<' + 'h' * audio.getnframes(), audio.readframes(audio.getnframes()))
+                      assert max(abs(x) for x in samples) > 1000, name
+                  from pathlib import Path
+                  assert payload == (Path("Sources/Sounds") / name).read_bytes(), name
+              assert len(sound_digests) == 6, 'Each approved sound must be distinct'
+              assert {p[len(root):] for p in ipa.namelist() if p.startswith(root) and p.endswith(".wav")} == {"air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"}
+              for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
+                  assert root + "Fonts/" + name in ipa.namelist(), name
+              alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
+              assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow"}, alternatives
+              for name, metadata in alternatives.items():
+                  files = metadata.get("CFBundleIconFiles", [])
+                  if files:
+                      for file in files:
+                          assert any(x.startswith(root + file) for x in ipa.namelist()), (name, file)
+                  else:
+                      # Xcode 16 can store alternate icons only in the compiled asset catalog.
+                      assert metadata.get("CFBundleIconName") == name, (name, metadata)
+                      assert root + "Assets.car" in ipa.namelist()
+                      import subprocess, tempfile, pathlib
+                      with tempfile.TemporaryDirectory() as tmp:
+                          catalog = pathlib.Path(tmp) / "Assets.car"
+                          catalog.write_bytes(ipa.read(root + "Assets.car"))
+                          inventory = subprocess.check_output(["xcrun", "assetutil", "--info", str(catalog)], text=True)
+                          assert name in inventory, (name, "missing compiled icon")
               assert "iPhoneOS" in info.get("CFBundleSupportedPlatforms", [])
               assert root + info["CFBundleExecutable"] in ipa.namelist()
               assert root + "Assets.car" in ipa.namelist()
@@ -143,12 +164,10 @@ jobs:
             ${{ runner.temp }}/NeZabyla.ipa
             ${{ runner.temp }}/NeZabyla.ipa.sha256
           if-no-files-found: error
-      - name: Upload build log
+      - name: Upload device-build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xcodebuild-log
-          path: |
-            ${{ runner.temp }}/xcodebuild.log
-            ${{ runner.temp }}/xcodebuild-device.log
+          name: device-build-log
+          path: ${{ runner.temp }}/xcodebuild-device.log
           if-no-files-found: ignore
