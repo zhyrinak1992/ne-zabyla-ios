@@ -9,7 +9,7 @@ echo '2f9e55afa0c155e5e0ccf174b3e70b9aeea02a5fd03f8d1aca2e5ac81c9cc1ff  SoundSou
 fetch() {
   local name="$1" id="$2" src="SoundSources/$1.mp3"
   if [[ ! -s "$src" ]]; then
-    curl --fail --location --retry 3 --connect-timeout 15 --max-time 90 --silent --show-error \
+    curl --fail --location --connect-timeout 15 --max-time 45 --silent --show-error \
       "https://sfxmint.com/dl/ui-chime-$id.mp3" -o "$src.download"
     mv "$src.download" "$src"
   fi
