@@ -277,18 +277,24 @@ struct HomeView: View {
     private var currentSection: ReminderSection { showSections ? section : .today }
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    Text(showSections ? "Разделы" : Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                        .font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
-                    if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
-                    TimelineView(.periodic(from: .now, by: 30)) { context in
-                        dashboard(now: context.date)
+            Group {
+                if showNotebook {
+                    NotebookView()
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Text(showSections ? "Разделы" : Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                                .font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
+                            if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
+                            TimelineView(.periodic(from: .now, by: 30)) { context in
+                                dashboard(now: context.date)
+                            }
+                        }.padding(.horizontal, 22).padding(.vertical, 16)
                     }
-                }.padding(.horizontal, 22).padding(.vertical, 16)
+                }
             }.safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
-                    if !showSections {
+                    if !showSections && !showNotebook {
                         Button { showAdd = true } label: {
                             Label("Добавить", systemImage: "plus").font(typeface.font(.body, weight: .medium))
                                 .frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(palette.buttonText)
@@ -297,8 +303,18 @@ struct HomeView: View {
                     }
                     Divider().overlay(accent.opacity(0.10))
                     HStack(spacing: 4) {
-                        navigationItem("Сегодня", symbol: "house", selected: !showSections) { showSections = false }
-                        navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections) { showSections = true }
+                        navigationItem("Сегодня", symbol: "house", selected: !showSections && !showNotebook) {
+                            showNotebook = false
+                            showSections = false
+                        }
+                        navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections && !showNotebook) {
+                            showNotebook = false
+                            showSections = true
+                        }
+                        navigationItem("Мысли", symbol: "note.text", selected: showNotebook) {
+                            showSections = false
+                            showNotebook = true
+                        }.accessibilityLabel("Выгрузить из головы")
                         navigationItem("Настройки", symbol: "gearshape", selected: false) { showSettings = true }
                     }.buttonStyle(.plain)
                 }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 4)
@@ -306,7 +322,6 @@ struct HomeView: View {
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
-        .sheet(isPresented: $showNotebook) { NotebookView() }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
         .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("Очередь уведомлений") {
             if let count = store.scheduledCount {
@@ -315,7 +330,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.9.2. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.3. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -354,7 +369,6 @@ struct HomeView: View {
                     }
                 }
                 sectionTile(.all, count: (groups[.all] ?? []).count)
-                notebookTile
             }
             Text(section.title).font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
             if visible.isEmpty {
@@ -469,23 +483,6 @@ struct HomeView: View {
         }
     }
 
-    private var notebookTile: some View {
-        Button { showNotebook = true } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "note.text").font(.system(size: 15))
-                Text("Выгрузить из головы").font(typeface.font(.subheadline))
-                Spacer()
-                Text(String(store.notebook.notes.count)).font(typeface.font(.subheadline)).monospacedDigit()
-                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(accent)
-            }.padding(.horizontal, 11).padding(.vertical, 8)
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .foregroundStyle(ink)
-                .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 9))
-                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(0.16), lineWidth: 0.7))
-                .contentShape(Rectangle())
-        }.buttonStyle(.plain)
-        .accessibilityLabel("Выгрузить из головы, записей: \(store.notebook.notes.count)")
-    }
     private func sectionTile(_ kind: ReminderSection, count: Int) -> some View {
         Button { section = kind } label: {
             Group {
@@ -663,7 +660,6 @@ struct ReminderEditor: View {
 
 private struct NotebookView: View {
     @EnvironmentObject private var store: ReminderStore
-    @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var draft: Thought?
@@ -671,9 +667,12 @@ private struct NotebookView: View {
     private var palette: Palette { theme.palette }
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Text("Выгрузить из головы")
+                    .font(typeface.font(.title3, weight: .regular))
+                    .foregroundStyle(palette.ink)
+                    .accessibilityAddTraits(.isHeader)
                     Text("Всё, что крутится в голове. Просто запиши — без даты и времени.")
                         .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
                     if !store.notebookAvailable {
@@ -725,15 +724,10 @@ private struct NotebookView: View {
                         .foregroundStyle(palette.buttonText)
                         .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
                 }.buttonStyle(.plain).disabled(!store.notebookAvailable)
-                    .padding(.horizontal, 20).padding(.vertical, 10)
+                    .padding(.horizontal, 24).padding(.vertical, 6)
                     .background(palette.paper.opacity(0.94))
             }
-            .background { BrandBackground() }
-            .navigationTitle("Выгрузить из головы")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.hidden, for: .navigationBar)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
-        }.font(typeface.font(.body)).tint(palette.accent)
+            .font(typeface.font(.body)).tint(palette.accent)
             .sheet(item: $draft) { note in ThoughtEditor(note: note) }
             .sheet(item: $converting) { note in
                 ReminderEditor(reminder: note.reminderDraft(), sourceThoughtID: note.id)
