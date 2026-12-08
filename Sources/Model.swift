@@ -106,12 +106,11 @@ struct Reminder: Codable, Identifiable {
         }
         return true
     }
-    func body(at index: Int, character: ReminderCharacter = .humorous) -> String {
+    func body(at index: Int, character: ReminderCharacter = .humorous, variant: Int? = nil) -> String {
         if !vary {
             return medication && index > 0 ? "\(title). Уже приняла?" : title
         }
-        let phrases = character.phrases(medication: medication, title: title)
-        return "\(title). " + phrases[max(0, index) % phrases.count]
+        return "\(title). " + character.phrase(medication: medication, title: title, variant: variant ?? index)
     }
 }
 enum ReminderCharacter: String, CaseIterable, Identifiable {
@@ -143,27 +142,33 @@ enum ReminderCharacter: String, CaseIterable, Identifiable {
     func persist(to defaults: UserDefaults = .standard) {
         defaults.set(rawValue, forKey: Self.preferenceKey)
     }
-    func phrases(medication: Bool, title: String) -> [String] {
-        if medication {
-            switch self {
-            case .gentle: return ["Маленькое напоминание. Уже приняла таблетку?", "Тихонько спрошу: таблетку приняла?", "Минутка для себя. Уже приняла таблетку?", "Нежно напоминаю: таблетка принята?"]
-            case .caring: return ["Минутка заботы о себе. Уже приняла таблетку?", "Хочу уточнить: таблетка принята?", "Как твоя таблетка, уже приняла?", "Маленькая проверка: ты приняла таблетку?"]
-            case .businesslike: return ["Проверь, принята ли таблетка.", "Подтверди приём таблетки.", "Статус приёма: таблетка принята?", "Уточни, приняла ли таблетку."]
-            case .humorous: return ["У меня к тебе таблеточный вопрос: уже приняла?", "Маленькая проверка: таблетка принята?", "Таблетка ждёт галочку. Уже приняла?", "Таблеточная перекличка: уже приняла?"]
-            case .cheeky: return ["Таблеточный вопрос без лишних церемоний: уже приняла?", "Так, сверяемся: таблетка принята?", "Главный вопрос этой минуты: таблетку приняла?", "Галочка на подходе? Уже приняла таблетку?"]
-            }
-        }
+    // 20 openings × 20 questions, with a bijective interleaving so consecutive
+    // variants differ in both parts. The exact original task is always retained.
+    static let variantCount = 400
+    func phrase(medication: Bool, title: String, variant: Int) -> String {
+        var openings: [String]
         switch self {
-        case .gentle: return ["Маленькое напоминание специально для тебя.", "Тихонько напоминаю. Уже получилось?", "Нежное напоминание. Дело готово?", "Небольшой вопрос: уже сделано?"]
-        case .caring: return ["Проверь, получилось ли. Одним делом станет меньше.", "Напомню, чтобы тебе не пришлось держать всё в голове.", "Маленькая проверка: дело готово?", "Как продвигается? Отметь, когда будет готово."]
-        case .businesslike: return ["Подтверди выполнение.", "Напоминание о задаче. Выполнено?", "Проверь статус задачи.", "Отметь выполнение, когда будет готово."]
-        case .humorous:
-            if title.localizedCaseInsensitiveContains("сплит") && title.localizedCaseInsensitiveContains("оплат") {
-                return ["Сплит ждёт не комплиментов, а оплаты.", "Сплит передавал привет. Уже оплатила?", "Мне для протокола нужна галочка. Сделано?", "Ненавязчиво напоминаю. Получилось?"]
-            }
-            return ["Уже готово?", "Мне для протокола нужна галочка. Сделано?", "Ненавязчиво напоминаю. Получилось?", "Галочка интересуется: уже сделано?"]
-        case .cheeky: return ["Красиво закрываем вопрос?", "Так, сверяемся. Дело готово?", "Пора узнать, готова ли галочка. Сделано?", "Коротко и по делу: уже готово?"]
+        case .gentle: openings = ["Маленькое напоминание специально для тебя.", "Тихонько напоминаю.", "Ненадолго загляну к тебе.", "Нежное напоминание.", "Маленькая пауза для важного.", "Лёгкое напоминание.", "Минуточку внимания.", "Оставлю здесь напоминание.", "Тихий привет от твоего списка.", "Коротенькое напоминание.", "Без лишнего шума.", "Привет, я на минуточку.", "Нежно постучу в твоё расписание.", "Небольшая заметка на сегодня.", "Напомню совсем ненавязчиво.", "Одна маленькая остановка.", "Лёгкое касание расписания.", "С теплом напоминаю.", "На секундочку отвлеку.", "Тихонько сверимся."]
+        case .caring: openings = ["Напомню, чтобы тебе не пришлось держать всё в голове.", "Минутка заботы о себе.", "Я рядом с твоим расписанием.", "Маленькая проверка.", "Давай сверимся с планом.", "Оставлю это здесь для удобства.", "Одно дело за раз.", "Пусть важное не затеряется.", "Минуточка для того, что важно.", "Напомню по-дружески.", "Можно свериться спокойно.", "Я подстрахую твою память.", "Без суеты, просто напоминание.", "Небольшая подсказка к плану.", "Не нужно помнить всё сразу.", "Короткая остановка среди дел.", "Держу это в твоём списке.", "Сверимся без спешки.", "Загляну на минутку.", "Напоминание на всякий случай."]
+        case .businesslike: openings = ["Напоминание по расписанию.", "Проверка статуса.", "Уточнение по задаче.", "Запланированное напоминание.", "Краткая сверка.", "Контрольная отметка.", "Сведения о выполнении.", "Уточнение текущего статуса.", "Проверка по плану.", "Запрос отметки.", "Сверка расписания.", "Проверка исполнения.", "Напоминание о записи.", "Пункт текущего плана.", "Проверка записи.", "Статус по расписанию.", "Уведомление о задаче.", "Контроль по списку.", "Краткое уточнение.", "Запрос подтверждения."]
+        case .humorous: openings = ["Галочка вышла на связь.", "Мне для протокола.", "Планёрка на одну минуту.", "Твой список передаёт привет.", "Минуточка, говорит расписание.", "Галочка интересуется новостями.", "Открываю рубрику «Ну как там?».", "Секретарь твоей памяти на связи.", "Сверка без бюрократии.", "Письмо из отдела важных мелочей.", "Напоминание без фанфар.", "У микрофона маленькая галочка.", "Список дел ненадолго ожил.", "На связи карманная напоминалка.", "У меня один короткий вопрос.", "В эфире минутка расписания.", "Галочка выглянула из списка.", "Доклад без презентации.", "Служба добрых напоминаний.", "Привет из календаря."]
+        case .cheeky: openings = ["Так, коротко и по делу.", "Красивое завершение в планах.", "Минутка делового шика.", "Сверяемся, без церемоний.", "Ну что, маленькая перекличка.", "Выход галочки на сцену.", "Внимание, один важный пункт.", "Включаю режим «по существу».", "План на связи.", "Список вышел из-за кулис.", "Один вопрос, без долгих вступлений.", "Галочка в полной готовности.", "На связи маленькая галочка.", "Короткий выход на бис.", "Держим курс на галочку.", "Расписание просит слова.", "В эфире одна задачка.", "Минуточку, звезда списка.", "Сверка без лишних разговоров.", "Один пункт, одна галочка."]
         }
+        if !medication, self == .humorous,
+           title.localizedCaseInsensitiveContains("сплит"), title.localizedCaseInsensitiveContains("оплат") {
+            openings[0] = "Сплит ждёт не комплиментов, а оплаты."
+            openings[1] = "Сплит передавал привет."
+            openings[2] = "Сплит вышел на связь."
+            openings[3] = "Минутка финансового расписания."
+            openings[4] = "Сплит в списке важных дел."
+        }
+        let questions = medication
+            ? ["Уже приняла таблетку?", "Таблетка принята?", "Ты уже приняла таблетку?", "Проверишь, принята ли таблетка?", "Отметишь, если уже приняла таблетку?", "Приём таблетки уже состоялся?", "Можно отметить приём таблетки?", "Уточни, таблетку уже приняла?", "Подтверди, если таблетку уже приняла.", "Всё в порядке с отметкой о приёме таблетки?", "Уточни, принята ли таблетка.", "Можно поставить галочку за приём таблетки?", "Таблетку уже приняла?", "Приём таблетки уже подтверждён?", "Проверь, был ли приём таблетки.", "Уже можно подтвердить приём таблетки?", "Сверься, приняла ли таблетку.", "Проверим, была ли принята таблетка?", "Можешь отметить, если таблетка принята?", "Подскажи, таблетку уже приняла?"]
+            : ["Уже готово?", "Получилось?", "Дело сделано?", "Уже можно отметить?", "Всё получилось с этим делом?", "Отметишь, если уже готово?", "Можно поставить галочку?", "Выполнено?", "Как продвигается это дело?", "Уже справилась?", "Получилось выполнить?", "Задача закрыта?", "Можно отметить выполнение?", "Есть отметка о выполнении?", "Уже закончила?", "Уже получилось сделать?", "Проверишь, всё ли готово?", "Этот пункт уже выполнен?", "Подтверди, если сделано.", "Готово к отметке?"]
+        let position = max(0, variant) % Self.variantCount
+        let opening = position % 20
+        let question = (position / 20 + opening * 7) % 20
+        return openings[opening] + " " + questions[question]
     }
 }
 enum DailyDelight {
@@ -196,6 +201,62 @@ enum DailyDelight {
 struct PlannedNotice: Equatable {
     var reminderID: UUID; var occurrence: Date; var fire: Date; var index: Int
     var id: String { "\(reminderID.uuidString)|\(Int(occurrence.timeIntervalSince1970.rounded()))|\(Int(fire.timeIntervalSince1970.rounded()))" }
+}
+// Persist reservations instead of using the retry number: every new notification
+// (including a future recurrence or a manual snooze) receives a fresh variant.
+// Reconciliation retains reservations for unchanged identifiers, so opening the
+// app, changing sound, or rebuilding the queue does not reshuffle their text.
+struct PhraseRotation: Codable, Equatable {
+    static let preferenceKey = "notifications.phraseRotation.v1"
+    private(set) var cursors: [String: Int] = [:]
+    private(set) var reservations: [String: Int] = [:]
+    static func load(from defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: preferenceKey),
+              let saved = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
+        return saved
+    }
+    func persist(to defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(self) { defaults.set(data, forKey: Self.preferenceKey) }
+    }
+    mutating func prepare(_ plan: [PlannedNotice], reminders: [Reminder], character: ReminderCharacter) -> [String: Int] {
+        let byID = Dictionary(uniqueKeysWithValues: reminders.map { ($0.id, $0) })
+        let living = Set(reminders.map { $0.id.uuidString })
+        cursors = cursors.filter { living.contains(String($0.key.split(separator: "|").first ?? "")) }
+        func stream(_ r: Reminder) -> String {
+            r.id.uuidString + "|" + character.rawValue + "|" + (r.medication ? "med" : "task")
+        }
+        var keys: [(notice: PlannedNotice, stream: String, key: String)] = []
+        for n in plan.sorted(by: { $0.fire == $1.fire ? $0.id < $1.id : $0.fire < $1.fire }) {
+            guard let r = byID[n.reminderID], r.vary else { continue }
+            let s = stream(r)
+            keys.append((n, s, s + "|" + n.id))
+        }
+        let keep = Set(keys.map { $0.key })
+        reservations = reservations.filter { keep.contains($0.key) && (0..<ReminderCharacter.variantCount).contains($0.value) }
+        var occupied: [String: Set<Int>] = [:]
+        for item in keys {
+            if let value = reservations[item.key] { occupied[item.stream, default: []].insert(value) }
+        }
+        var result: [String: Int] = [:]
+        for item in keys {
+            if let value = reservations[item.key] {
+                result[item.notice.id] = value
+                continue
+            }
+            var value = max(0, cursors[item.stream] ?? 0) % ReminderCharacter.variantCount
+            // The system queue has at most 60 entries; the bank has 400.
+            // Avoid all variants still reserved for this stream, even on wrap.
+            for _ in 0..<ReminderCharacter.variantCount {
+                if !occupied[item.stream, default: []].contains(value) { break }
+                value = (value + 1) % ReminderCharacter.variantCount
+            }
+            reservations[item.key] = value
+            occupied[item.stream, default: []].insert(value)
+            cursors[item.stream] = (value + 1) % ReminderCharacter.variantCount
+            result[item.notice.id] = value
+        }
+        return result
+    }
 }
 struct Planner {
     // Finite offline batch; allocate across tasks before spending slots on retries.

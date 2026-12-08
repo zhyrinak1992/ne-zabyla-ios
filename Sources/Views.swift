@@ -313,7 +313,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.9.0. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.1. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -665,7 +665,7 @@ private struct CharacterSettings: View {
                         .accessibilityAddTraits(store.character == choice ? .isSelected : [])
                 }
             } footer: {
-                Text("Характер применяется ко всем напоминаниям с включённым «Менять фразу». Остальные сохраняют исходный текст.")
+                Text("Характер применяется при включённом «Менять фразу». Новая формулировка для каждой даты и каждого повтора. 400 сочетаний на характер; затем цикл повторяется.")
             }
             Section("Как будет звучать") {
                 Picker("Пример", selection: $medication) {
@@ -677,7 +677,7 @@ private struct CharacterSettings: View {
                     Text(sample.body(at: example, character: store.character))
                         .foregroundStyle(theme.palette.ink)
                 }.padding(.vertical, 6)
-                Button("Ещё фраза") { example = (example + 1) % 4 }
+                Button("Ещё фраза") { example = (example + 1) % ReminderCharacter.variantCount }
             }
         }.scrollContentBackground(.hidden).background { BrandBackground() }
             .font(typeface.font(.body)).tint(theme.palette.accent)

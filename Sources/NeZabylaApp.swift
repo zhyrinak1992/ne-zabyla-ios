@@ -53,6 +53,7 @@ import CoreText
     private var planning = false
     private var dirty = false
     private let file = "reminders.v1"
+    private var phraseRotation = PhraseRotation.load()
     private init() {
         if let data = UserDefaults.standard.data(forKey: file) {
             do { reminders = try JSONDecoder().decode([Reminder].self, from: data) }
@@ -108,6 +109,9 @@ import CoreText
             let plan = Planner.plan(snapshot, now: Date())
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
+            let previousRotation = phraseRotation
+            let variants = phraseRotation.prepare(plan, reminders: snapshot, character: character)
+            if phraseRotation != previousRotation { phraseRotation.persist() }
             let wanted = Set(plan.map(\.id))
             let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.identifier, $0) })
             center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && !wanted.contains($0) })
@@ -120,7 +124,7 @@ import CoreText
                 let content = UNMutableNotificationContent()
                 content.title = "Не забыла?"
                 content.sound = notificationSound(tone)
-                content.body = r.body(at: n.index, character: character)
+                content.body = r.body(at: n.index, character: character, variant: variants[n.id])
                 if !r.medication && r.rule != .once {
                     content.subtitle = n.occurrence.formatted(date: .abbreviated, time: .shortened)
                 }

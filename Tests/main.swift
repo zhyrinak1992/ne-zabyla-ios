@@ -177,3 +177,57 @@ check(DailyDelight.message(for: [delightA, disabledDelight], now: delightNow, ca
 var nextDayDelight = Reminder()
 nextDayDelight.start = dt(28,8)
 check(DailyDelight.message(for: [delightA, nextDayDelight], now: delightNow, calendar: c) != nil, "Tomorrow does not block today's celebration")
+
+for style in ReminderCharacter.allCases {
+    for medication in [false, true] {
+        var r = Reminder()
+        r.title = medication ? "Принять таблетку 20 мг" : "Оплатить сплит 1650 ₽ до 15 декабря"
+        r.medication = medication
+        r.vary = true
+        let bodies = (0..<ReminderCharacter.variantCount).map { r.body(at: 0, character: style, variant: $0) }
+        check(Set(bodies).count == 400 && bodies.allSatisfy { $0.hasPrefix(r.title + ". ") }, "400 distinct variants preserve source " + style.rawValue + " medication=" + String(medication))
+        if medication {
+            check(bodies.allSatisfy { $0.contains("таблет") || $0.contains("приём") || $0.contains("приёме") }, "Medication confirmations retained")
+        }
+    }
+}
+var rotating = Reminder()
+rotating.title = "Оплатить сплит"
+rotating.vary = true
+rotating.rule = .weeks
+rotating.interval = 2
+rotating.start = dt(27,8)
+let nextSplit = c.date(byAdding: .day, value: 14, to: rotating.start)!
+let thirdSplit = c.date(byAdding: .day, value: 28, to: rotating.start)!
+let one = PlannedNotice(reminderID: rotating.id, occurrence: rotating.start, fire: rotating.start, index: 0)
+let two = PlannedNotice(reminderID: rotating.id, occurrence: nextSplit, fire: nextSplit, index: 0)
+let three = PlannedNotice(reminderID: rotating.id, occurrence: thirdSplit, fire: thirdSplit, index: 0)
+let snoozedNotice = PlannedNotice(reminderID: rotating.id, occurrence: rotating.start, fire: rotating.start.addingTimeInterval(660), index: 1)
+var rotation = PhraseRotation()
+let initialVariants = rotation.prepare([one, two], reminders: [rotating], character: .humorous)
+check(initialVariants[one.id] != initialVariants[two.id], "Biweekly initial notifications differ")
+check(rotation.prepare([two, one], reminders: [rotating], character: .humorous) == initialVariants, "Unchanged reservations survive replanning and order changes")
+let rotationSuite = "NeZabylaRotationTest-" + UUID().uuidString
+let rotationDefaults = UserDefaults(suiteName: rotationSuite)!
+rotation.persist(to: rotationDefaults)
+var restoredRotation = PhraseRotation.load(from: rotationDefaults)
+check(restoredRotation == rotation, "Phrase rotation survives app restart")
+let followup = restoredRotation.prepare([snoozedNotice, two, three], reminders: [rotating], character: .humorous)
+check(followup[two.id] == initialVariants[two.id], "Next regular date keeps its assigned phrase")
+check(followup[snoozedNotice.id] != initialVariants[one.id] && followup[snoozedNotice.id] != followup[two.id], "Snoozing gets a fresh phrase")
+check(Set(followup.values).count == 3 && followup[three.id] != initialVariants[one.id], "Additional recurrence receives fresh phrase")
+var longRotation = PhraseRotation()
+var seenVariants = Set<Int>()
+for day in 0..<400 {
+    let due = c.date(byAdding: .day, value: day * 14, to: rotating.start)!
+    let n = PlannedNotice(reminderID: rotating.id, occurrence: due, fire: due, index: 0)
+    let variant = longRotation.prepare([n], reminders: [rotating], character: .humorous)[n.id]!
+    seenVariants.insert(variant)
+}
+check(seenVariants.count == 400, "400 recurring notifications without variant repetition before wrap")
+let afterWrap = PlannedNotice(reminderID: rotating.id, occurrence: c.date(byAdding: .day, value: 5600, to: rotating.start)!, fire: c.date(byAdding: .day, value: 5600, to: rotating.start)!, index: 0)
+check(longRotation.prepare([afterWrap], reminders: [rotating], character: .humorous)[afterWrap.id] == 0, "Finite bank cycles after exhaustion")
+rotating.vary = false
+check(restoredRotation.prepare([two], reminders: [rotating], character: .humorous).isEmpty, "Disabled variation does not consume new variants")
+check(rotating.body(at: 0, character: .humorous, variant: 23) == rotating.title, "Original text unaffected by variant")
+rotationDefaults.removePersistentDomain(forName: rotationSuite)
