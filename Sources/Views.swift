@@ -330,7 +330,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.9.4. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.5. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -611,7 +611,7 @@ struct ReminderEditor: View {
                         RetryIntervalField(value: $retryText)
                     }
                 } footer: {
-                    Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Кнопка «Через 10 минут» отложит уведомление один раз.")
+                    Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Уведомление придёт один раз.")
                 }
                 Section("Когда") {
                     DatePicker("Дата и время", selection: $reminder.start, displayedComponents: [.date,.hourAndMinute])
