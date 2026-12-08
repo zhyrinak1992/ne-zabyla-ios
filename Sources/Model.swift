@@ -36,6 +36,17 @@ struct Reminder: Codable, Identifiable {
         get { automaticRetryPreference ?? true }
         set { automaticRetryPreference = newValue }
     }
+    // Optional persisted field: existing reminders keep their original 10-minute interval.
+    static let retryDefaultKey = "notifications.defaultRetryMinutes"
+    static let retryRange = 1...1440
+    var retryMinutesPreference: Int? = nil
+    var retryMinutes: Int {
+        get { Self.validRetryMinutes(retryMinutesPreference ?? 10) }
+        set { retryMinutesPreference = Self.validRetryMinutes(newValue) }
+    }
+    static func validRetryMinutes(_ value: Int) -> Int {
+        retryRange.contains(value) ? value : 10
+    }
     var enabled = true
     var completed: [String:Date] = [:]
     var snoozed: [String:Date] = [:]
@@ -330,10 +341,11 @@ struct Planner {
                     continue
                 }
                 let elapsed = max(0, now.timeIntervalSince(anchor))
-                let first = anchor > now ? 0 : Int(floor(elapsed / 600)) + 1
+                let retrySeconds = Double(r.retryMinutes) * 60
+                let first = anchor > now ? 0 : Int(floor(elapsed / retrySeconds)) + 1
                 var chain: [PlannedNotice] = []
                 for n in first..<(first + 24) {
-                    let fire = anchor.addingTimeInterval(Double(n) * 600)
+                    let fire = anchor.addingTimeInterval(Double(n) * retrySeconds)
                     if r.medication, let next, fire >= next { break }
                     guard fire > now else { continue }
                     chain.append(PlannedNotice(reminderID: r.id, occurrence: due, fire: fire, index: n + (r.snoozed[key] == nil ? 0 : 1)))

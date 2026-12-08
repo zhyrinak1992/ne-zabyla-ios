@@ -256,3 +256,33 @@ let restoredNotebook = try! JSONDecoder().decode(ThoughtNotebook.self, from: JSO
 check(restoredNotebook == notebook, "Notebook survives serialization")
 notebook.remove(idea.id)
 check(notebook.notes.count == 1 && notebook.notes.first?.id == anotherIdea.id, "Removing converted or deleted note preserves other notes")
+
+    
+// A custom retry interval belongs to the reminder, not the current occurrence.
+var customRetry = Reminder()
+customRetry.start = dt(27,8)
+customRetry.rule = .daily
+customRetry.medication = true
+customRetry.automaticRetry = true
+customRetry.retryMinutes = 15
+let customRetryFirst = Planner.plan([customRetry], now: dt(27,7,59), calendar: c)
+check(customRetryFirst.contains { $0.fire == dt(27,8,15) }, "Custom retry 15 minutes")
+check(!customRetryFirst.contains { $0.fire == dt(27,8,10) }, "No fixed ten-minute auto retry")
+check(customRetry.applyAction(due: dt(27,8), now: dt(27,8,16), snooze: false, calendar: c), "Complete after second alert")
+let customRetryTomorrow = Planner.plan([customRetry], now: dt(27,8,16), calendar: c)
+check(!customRetryTomorrow.contains { $0.occurrence == dt(27,8) }, "Completion removes only current occurrence")
+check(customRetryTomorrow.contains { $0.fire == dt(28,8) } && customRetryTomorrow.contains { $0.fire == dt(28,8,15) } && customRetryTomorrow.contains { $0.fire == dt(28,8,30) }, "Tomorrow repeats automatically at same custom interval")
+let restoredRetry = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(customRetry))
+check(restoredRetry.retryMinutes == 15 && restoredRetry.automaticRetry, "Custom retry survives restart")
+var oldRetryJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(customRetry)) as! [String: Any]
+oldRetryJSON.removeValue(forKey: "retryMinutesPreference")
+let oldRetryData = try! JSONSerialization.data(withJSONObject: oldRetryJSON)
+check((try! JSONDecoder().decode(Reminder.self, from: oldRetryData)).retryMinutes == 10, "Legacy reminders keep 10-minute interval")
+var otherRetry = customRetry
+otherRetry.id = UUID()
+otherRetry.retryMinutes = 30
+let independentRetries = Planner.plan([customRetry, otherRetry], now: dt(28,7,59), calendar: c)
+check(independentRetries.contains { $0.reminderID == customRetry.id && $0.fire == dt(28,8,15) } && independentRetries.contains { $0.reminderID == otherRetry.id && $0.fire == dt(28,8,30) } && !independentRetries.contains { $0.reminderID == otherRetry.id && $0.fire == dt(28,8,15) }, "Independent per-reminder intervals")
+customRetry.automaticRetry = false
+check(!Planner.plan([customRetry], now: dt(28,7,59), calendar: c).contains { $0.fire == dt(28,8,15) }, "Disabling auto retry still works")
+check(Reminder.validRetryMinutes(0) == 10 && Reminder.validRetryMinutes(1441) == 10 && Reminder.validRetryMinutes(1) == 1 && Reminder.validRetryMinutes(1440) == 1440, "Retry interval bounds")

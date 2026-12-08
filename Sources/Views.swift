@@ -323,14 +323,14 @@ struct HomeView: View {
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("Очередь уведомлений") {
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("Очередь уведомлений") {
             if let count = store.scheduledCount {
                 Text("Запланировано уведомлений: \(count) из 60")
                 if let last = store.lastScheduled { Text("Последнее в очереди: \(last.formatted(date: .abbreviated, time: .shortened))") }
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.9.3. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.4. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -524,7 +524,7 @@ struct HomeView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
                 Image(systemName: r.medication ? "pill" : "checklist").font(.title3).foregroundStyle(accent).frame(width: 44,height: 44).background(paper, in: RoundedRectangle(cornerRadius: 14))
-                VStack(alignment: .leading, spacing: 5) { Text(r.title).font(typeface.font(.body, weight: .medium)).foregroundStyle(ink); Text(r.summary).font(typeface.font(.subheadline)).foregroundStyle(.secondary); if r.automaticRetry { Label("До выполнения", systemImage: "bell.badge").font(typeface.font(.caption)).foregroundStyle(accent) } }
+                VStack(alignment: .leading, spacing: 5) { Text(r.title).font(typeface.font(.body, weight: .medium)).foregroundStyle(ink); Text(r.summary).font(typeface.font(.subheadline)).foregroundStyle(.secondary); if r.automaticRetry { Label("До выполнения · \(r.retryMinutes) мин.", systemImage: "bell.badge").font(typeface.font(.caption)).foregroundStyle(accent) } }
                 Spacer(); Button { draft = r } label: { Image(systemName: "ellipsis").padding(8).foregroundStyle(accent) }.accessibilityLabel("Редактировать")
             }
             if !r.enabled { Text("Отключено").foregroundStyle(.secondary) }
@@ -566,9 +566,15 @@ struct ReminderEditor: View {
     @State private var confirmDelete = false
     @State private var custom = false
     @State private var intervalText: String
+    @State private var retryText: String
     init(reminder: Reminder, editing: Bool = false, sourceThoughtID: UUID? = nil) {
-        _reminder = State(initialValue: reminder)
-        _intervalText = State(initialValue: String(reminder.interval))
+        var initial = reminder
+        if !editing {
+            initial.retryMinutes = UserDefaults.standard.object(forKey: Reminder.retryDefaultKey) as? Int ?? 10
+        }
+        _reminder = State(initialValue: initial)
+        _intervalText = State(initialValue: String(initial.interval))
+        _retryText = State(initialValue: String(initial.retryMinutes))
         self.editing = editing
         self.sourceThoughtID = sourceThoughtID
     }
@@ -586,9 +592,13 @@ struct ReminderEditor: View {
             if choice == .days { intervalText = String(reminder.interval) }
         })
     }
+    private var retryValid: Bool {
+        guard reminder.automaticRetry else { return true }
+        return Int(retryText).map { Reminder.retryRange.contains($0) } ?? false
+    }
     var valid: Bool {
         !reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (reminder.rule != .selected || !reminder.weekdays.isEmpty) && intervalValid &&
+        (reminder.rule != .selected || !reminder.weekdays.isEmpty) && intervalValid && retryValid &&
         (sourceThoughtID == nil || reminder.start > Date())
     }
     var body: some View {
@@ -597,8 +607,11 @@ struct ReminderEditor: View {
                 Section("О чём напомнить?") { TextField("Напиши, о чём тебе напомнить…", text: $reminder.title, axis: .vertical).lineLimit(2...5); Picker("Тип напоминания", selection: $reminder.medication) { Text("Обычное").tag(false); Text("Приём лекарства").tag(true) }; Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0, character: store.character)).font(typeface.font(.footnote)).foregroundStyle(.secondary) } }
                 Section {
                     Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
+                    if reminder.automaticRetry {
+                        RetryIntervalField(value: $retryText)
+                    }
                 } footer: {
-                    Text(reminder.automaticRetry ? "Повторять каждые 10 минут до отметки. Расписание следующих дат не изменится." : "Без автоматических повторов. Кнопка «Через 10 минут» отложит уведомление один раз.")
+                    Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Кнопка «Через 10 минут» отложит уведомление один раз.")
                 }
                 Section("Когда") {
                     DatePicker("Дата и время", selection: $reminder.start, displayedComponents: [.date,.hourAndMinute])
@@ -642,7 +655,7 @@ struct ReminderEditor: View {
                     if reminder.rule == .monthly { Text("Если такого числа в месяце нет, этот месяц пропускается.").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                 }
                 if editing { Section { Toggle("Напоминание включено", isOn: $reminder.enabled); Button("Удалить напоминание", role: .destructive) { confirmDelete = true } } }
-            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { if customInterval, let n = Int(intervalText) { reminder.interval = n }; reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; if let sourceThoughtID { if store.convertThought(sourceThoughtID, to: reminder) { dismiss() } else { conversionError = true } } else { store.upsert(reminder); dismiss() } }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
+            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { if customInterval, let n = Int(intervalText) { reminder.interval = n }; if let n = Int(retryText), Reminder.retryRange.contains(n) { reminder.retryMinutes = n }; reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; if let sourceThoughtID { if store.convertThought(sourceThoughtID, to: reminder) { dismiss() } else { conversionError = true } } else { store.upsert(reminder); dismiss() } }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
         }.alert("Не удалось создать напоминание", isPresented: $conversionError) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -931,6 +944,58 @@ private struct SoundSettings: View {
         AudioServicesPlaySystemSoundWithCompletion(id) {
             AudioServicesDisposeSystemSoundID(id)
             Task { @MainActor in previewing = false }
+        }
+    }
+}
+
+    
+private struct RetryIntervalField: View {
+    @Binding var value: String
+    private var valid: Bool { Int(value).map { Reminder.retryRange.contains($0) } ?? false }
+    var body: some View {
+        HStack {
+            Text("Повторять через")
+            Spacer()
+            TextField("10", text: $value)
+                .keyboardType(.numberPad)
+                .multilineTextAlignment(.trailing)
+                .frame(minWidth: 55, maxWidth: 85)
+                .accessibilityLabel("Интервал повторного уведомления в минутах")
+            Text("мин.").foregroundStyle(.secondary)
+        }
+        Menu("Готовые интервалы") {
+            ForEach([5, 10, 15, 20, 30, 60, 120], id: \.self) { minutes in
+                Button("\(minutes) мин.") { value = String(minutes) }
+            }
+        }
+        if !valid {
+            Text("Введи число от 1 до 1440 минут.").font(.footnote).foregroundStyle(.red)
+        }
+    }
+}
+
+private struct RetryDefaultsSettings: View {
+    @AppStorage(Reminder.retryDefaultKey) private var defaultMinutes = 10
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var value = ""
+    var body: some View {
+        Form {
+            Section {
+                RetryIntervalField(value: $value)
+            } footer: {
+                Text("Интервал по умолчанию для новых напоминаний. Его можно изменить в каждом напоминании. Существующие записи не меняются.")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .background { BrandBackground() }
+        .font(typeface.font(.body))
+        .tint(theme.palette.accent)
+        .navigationTitle("Интервал повторов")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { value = String(Reminder.validRetryMinutes(defaultMinutes)) }
+        .onChange(of: value) { text in
+            if let n = Int(text), Reminder.retryRange.contains(n) { defaultMinutes = n }
         }
     }
 }
