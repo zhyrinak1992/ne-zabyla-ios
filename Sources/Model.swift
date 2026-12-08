@@ -106,15 +106,91 @@ struct Reminder: Codable, Identifiable {
         }
         return true
     }
-    func body(at index: Int) -> String {
-        if medication {
-            if !vary { return index == 0 ? title : "\(title). Уже приняла?" }
-            let phrases = ["\(title). У меня к тебе таблеточный вопрос: уже приняла?", "\(title). Маленькая проверка: таблетка принята?", "\(title). Таблетка ждёт галочку. Уже приняла?"]
-            return phrases[index % phrases.count]
+    func body(at index: Int, character: ReminderCharacter = .humorous) -> String {
+        if !vary {
+            return medication && index > 0 ? "\(title). Уже приняла?" : title
         }
-        if !vary { return title }
-        let phrases = ["\(title). Уже готово?", "\(title). Мне для протокола нужна галочка. Сделано?", "\(title). Ненавязчиво напоминаю. Получилось?"]
-        return phrases[index % phrases.count]
+        let phrases = character.phrases(medication: medication, title: title)
+        return "\(title). " + phrases[max(0, index) % phrases.count]
+    }
+}
+enum ReminderCharacter: String, CaseIterable, Identifiable {
+    case gentle, caring, businesslike, humorous, cheeky
+    static let preferenceKey = "notifications.character"
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .gentle: return "Нежный"
+        case .caring: return "Заботливый"
+        case .businesslike: return "Деловой"
+        case .humorous: return "С юмором"
+        case .cheeky: return "Дерзкий"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .gentle: return "leaf"
+        case .caring: return "heart"
+        case .businesslike: return "list.clipboard"
+        case .humorous: return "face.smiling"
+        case .cheeky: return "bolt"
+        }
+    }
+    static var selected: Self { load(from: .standard) }
+    static func load(from defaults: UserDefaults) -> Self {
+        Self(rawValue: defaults.string(forKey: preferenceKey) ?? "") ?? .humorous
+    }
+    func persist(to defaults: UserDefaults = .standard) {
+        defaults.set(rawValue, forKey: Self.preferenceKey)
+    }
+    func phrases(medication: Bool, title: String) -> [String] {
+        if medication {
+            switch self {
+            case .gentle: return ["Маленькое напоминание. Уже приняла таблетку?", "Тихонько спрошу: таблетку приняла?", "Минутка для себя. Уже приняла таблетку?", "Нежно напоминаю: таблетка принята?"]
+            case .caring: return ["Минутка заботы о себе. Уже приняла таблетку?", "Хочу уточнить: таблетка принята?", "Как твоя таблетка, уже приняла?", "Маленькая проверка: ты приняла таблетку?"]
+            case .businesslike: return ["Проверь, принята ли таблетка.", "Подтверди приём таблетки.", "Статус приёма: таблетка принята?", "Уточни, приняла ли таблетку."]
+            case .humorous: return ["У меня к тебе таблеточный вопрос: уже приняла?", "Маленькая проверка: таблетка принята?", "Таблетка ждёт галочку. Уже приняла?", "Таблеточная перекличка: уже приняла?"]
+            case .cheeky: return ["Таблеточный вопрос без лишних церемоний: уже приняла?", "Так, сверяемся: таблетка принята?", "Главный вопрос этой минуты: таблетку приняла?", "Галочка на подходе? Уже приняла таблетку?"]
+            }
+        }
+        switch self {
+        case .gentle: return ["Маленькое напоминание специально для тебя.", "Тихонько напоминаю. Уже получилось?", "Нежное напоминание. Дело готово?", "Небольшой вопрос: уже сделано?"]
+        case .caring: return ["Проверь, получилось ли. Одним делом станет меньше.", "Напомню, чтобы тебе не пришлось держать всё в голове.", "Маленькая проверка: дело готово?", "Как продвигается? Отметь, когда будет готово."]
+        case .businesslike: return ["Подтверди выполнение.", "Напоминание о задаче. Выполнено?", "Проверь статус задачи.", "Отметь выполнение, когда будет готово."]
+        case .humorous:
+            if title.localizedCaseInsensitiveContains("сплит") && title.localizedCaseInsensitiveContains("оплат") {
+                return ["Сплит ждёт не комплиментов, а оплаты.", "Сплит передавал привет. Уже оплатила?", "Мне для протокола нужна галочка. Сделано?", "Ненавязчиво напоминаю. Получилось?"]
+            }
+            return ["Уже готово?", "Мне для протокола нужна галочка. Сделано?", "Ненавязчиво напоминаю. Получилось?", "Галочка интересуется: уже сделано?"]
+        case .cheeky: return ["Красиво закрываем вопрос?", "Так, сверяемся. Дело готово?", "Пора узнать, готова ли галочка. Сделано?", "Коротко и по делу: уже готово?"]
+        }
+    }
+}
+enum DailyDelight {
+    static let preferenceKey = "appearance.dailyDelight"
+    static let phrases = [
+        "Официально разрешаю выдохнуть. Ты умничка!",
+        "Галочки расставлены. Можно немного побездельничать.",
+        "Сегодня всё по плану. Как приятно!",
+        "Дела закрыты, настроение открыто.",
+        "Сегодняшний список официально сдался.",
+        "Маленькая победа большого дня.",
+        "Твой список дел сегодня отдыхает.",
+        "Можно спокойно поставить точку на сегодняшних делах."
+    ]
+    static func message(for reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> String? {
+        let start = c.startOfDay(for: now)
+        guard let tomorrow = c.date(byAdding: .day, value: 1, to: start) else { return nil }
+        var count = 0
+        for r in reminders where r.enabled {
+            for due in r.occurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c) {
+                count += 1
+                guard due <= now, r.completed[r.key(due)] != nil else { return nil }
+            }
+        }
+        guard count > 0 else { return nil }
+        let ordinal = c.ordinality(of: .day, in: .era, for: start) ?? c.component(.day, from: start)
+        return phrases[max(0, ordinal) % phrases.count]
     }
 }
 struct PlannedNotice: Equatable {

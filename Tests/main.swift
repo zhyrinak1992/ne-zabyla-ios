@@ -131,3 +131,49 @@ check(toneDefaults.string(forKey: NoticeTone.preferenceKey) == "silent", "Retire
 toneDefaults.set("unknown", forKey: NoticeTone.preferenceKey)
 check(NoticeTone.load(from: toneDefaults) == .silent, "Unknown tone falls back to silent")
 toneDefaults.removePersistentDomain(forName: toneSuite)
+
+let characterSuite = "NeZabylaCharacterTest-" + UUID().uuidString
+let characterDefaults = UserDefaults(suiteName: characterSuite)!
+check(ReminderCharacter.load(from: characterDefaults) == .humorous, "Default character preserves humor")
+var phraseTask = Reminder()
+phraseTask.title = "Оплатить сплит 1650 ₽ до 15 декабря"
+for character in ReminderCharacter.allCases {
+    character.persist(to: characterDefaults)
+    check(ReminderCharacter.load(from: characterDefaults) == character, "Character persists " + character.rawValue)
+    phraseTask.vary = false
+    check(phraseTask.body(at: 5, character: character) == phraseTask.title, "Unchanged user text " + character.rawValue)
+    phraseTask.vary = true
+    let bodies = (0..<4).map { phraseTask.body(at: $0, character: character) }
+    check(bodies.allSatisfy { $0.hasPrefix(phraseTask.title + ". ") } && Set(bodies).count == 4, "Varied text retains title, amount and date " + character.rawValue)
+    phraseTask.medication = true
+    phraseTask.title = "Принять таблетку 20 мг"
+    check((0..<8).allSatisfy { phraseTask.body(at: $0, character: character).hasPrefix(phraseTask.title + ". ") }, "Medication text retained " + character.rawValue)
+    phraseTask.vary = false
+    check(phraseTask.body(at: 0, character: character) == phraseTask.title && phraseTask.body(at: 1, character: character).hasSuffix("Уже приняла?"), "Medication repeats still ask " + character.rawValue)
+    phraseTask.medication = false
+    phraseTask.title = "Оплатить сплит 1650 ₽ до 15 декабря"
+}
+characterDefaults.set("unknown", forKey: ReminderCharacter.preferenceKey)
+check(ReminderCharacter.load(from: characterDefaults) == .humorous, "Unknown character falls back to humor")
+characterDefaults.removePersistentDomain(forName: characterSuite)
+var delightA = Reminder()
+delightA.start = dt(27,8)
+var delightB = Reminder()
+delightB.start = dt(27,18)
+let delightNow = dt(27,19)
+check(DailyDelight.message(for: [], now: delightNow, calendar: c) == nil, "No celebration on empty day")
+check(DailyDelight.message(for: [delightA, delightB], now: delightNow, calendar: c) == nil, "No celebration with unfinished tasks")
+check(delightA.applyAction(due: delightA.start, now: dt(27,9), snooze: false, calendar: c), "Complete first daily task")
+check(DailyDelight.message(for: [delightA, delightB], now: dt(27,9), calendar: c) == nil, "Future task prevents early celebration")
+check(delightB.applyAction(due: delightB.start, now: delightNow, snooze: false, calendar: c), "Complete last daily task")
+let delightMessage = DailyDelight.message(for: [delightA, delightB], now: delightNow, calendar: c)
+check(delightMessage != nil, "All today's scheduled tasks completed")
+check(DailyDelight.message(for: [delightA, delightB], now: dt(27,20), calendar: c) == delightMessage, "Daily celebration stable")
+check(DailyDelight.message(for: [delightA, delightB], now: dt(28,9), calendar: c) == nil, "No leftover celebration next day")
+var disabledDelight = Reminder()
+disabledDelight.start = dt(27,10)
+disabledDelight.enabled = false
+check(DailyDelight.message(for: [delightA, disabledDelight], now: delightNow, calendar: c) != nil, "Disabled reminder excluded")
+var nextDayDelight = Reminder()
+nextDayDelight.start = dt(28,8)
+check(DailyDelight.message(for: [delightA, nextDayDelight], now: delightNow, calendar: c) != nil, "Tomorrow does not block today's celebration")

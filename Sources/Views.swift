@@ -258,6 +258,7 @@ struct BrandedSplashView: View {
     }
 }
 struct HomeView: View {
+    @AppStorage(DailyDelight.preferenceKey) private var dailyDelight = true
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
     private var palette: Palette { theme.palette }
@@ -305,14 +306,14 @@ struct HomeView: View {
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(typeface.font(.footnote)) }; Section("Очередь уведомлений") {
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("Очередь уведомлений") {
             if let count = store.scheduledCount {
                 Text("Запланировано уведомлений: \(count) из 60")
                 if let last = store.lastScheduled { Text("Последнее в очереди: \(last.formatted(date: .abbreviated, time: .shortened))") }
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.8.5. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.0. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -381,6 +382,20 @@ struct HomeView: View {
                             Divider().overlay(accent.opacity(0.09)).padding(.leading, 38)
                         }
                     }
+                }
+                if !showSections, dailyDelight, let message = DailyDelight.message(for: store.reminders, now: now) {
+                    HStack(alignment: .top, spacing: 10) {
+                        Image(systemName: "sparkles")
+                            .font(.system(size: 20)).foregroundStyle(accent)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("На сегодня всё!").font(typeface.font(.body, weight: .medium)).foregroundStyle(ink)
+                            Text(message).font(typeface.font(.subheadline)).foregroundStyle(ink.opacity(0.8))
+                        }
+                        Spacer(minLength: 0)
+                    }.padding(.vertical, 12).padding(.horizontal, 12)
+                        .background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityElement(children: .combine)
                 }
             } else {
                 ForEach(visible.sorted { sortDate($0) < sortDate($1) }) { r in
@@ -558,7 +573,7 @@ struct ReminderEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("О чём напомнить?") { TextField("Напиши, о чём тебе напомнить…", text: $reminder.title, axis: .vertical).lineLimit(2...5); Picker("Тип напоминания", selection: $reminder.medication) { Text("Обычное").tag(false); Text("Приём лекарства").tag(true) }; Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0)).font(typeface.font(.footnote)).foregroundStyle(.secondary) } }
+                Section("О чём напомнить?") { TextField("Напиши, о чём тебе напомнить…", text: $reminder.title, axis: .vertical).lineLimit(2...5); Picker("Тип напоминания", selection: $reminder.medication) { Text("Обычное").tag(false); Text("Приём лекарства").tag(true) }; Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0, character: store.character)).font(typeface.font(.footnote)).foregroundStyle(.secondary) } }
                 Section {
                     Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
                 } footer: {
@@ -617,6 +632,59 @@ struct ReminderEditor: View {
     }
 }
 
+private struct CharacterSettings: View {
+    @EnvironmentObject private var store: ReminderStore
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var example = 0
+    @State private var medication = false
+    private var sample: Reminder {
+        var reminder = Reminder()
+        reminder.title = medication ? "Принять таблетку" : "Оплатить сплит"
+        reminder.medication = medication
+        reminder.vary = true
+        return reminder
+    }
+    var body: some View {
+        Form {
+            Section {
+                ForEach(ReminderCharacter.allCases) { choice in
+                    Button {
+                        example = 0
+                        store.selectCharacter(choice)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: choice.symbol).foregroundStyle(theme.palette.accent)
+                            Text(choice.name).foregroundStyle(theme.palette.ink)
+                            Spacer()
+                            if store.character == choice {
+                                Image(systemName: "checkmark").foregroundStyle(theme.palette.accent)
+                            }
+                        }.frame(minHeight: 40).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityAddTraits(store.character == choice ? .isSelected : [])
+                }
+            } footer: {
+                Text("Характер применяется ко всем напоминаниям с включённым «Менять фразу». Остальные сохраняют исходный текст.")
+            }
+            Section("Как будет звучать") {
+                Picker("Пример", selection: $medication) {
+                    Text("Обычное").tag(false)
+                    Text("Таблетка").tag(true)
+                }.pickerStyle(.segmented)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Не забыла?").font(typeface.font(.caption)).foregroundStyle(theme.palette.accent)
+                    Text(sample.body(at: example, character: store.character))
+                        .foregroundStyle(theme.palette.ink)
+                }.padding(.vertical, 6)
+                Button("Ещё фраза") { example = (example + 1) % 4 }
+            }
+        }.scrollContentBackground(.hidden).background { BrandBackground() }
+            .font(typeface.font(.body)).tint(theme.palette.accent)
+            .navigationTitle("Характер напоминаний").navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
 private struct SoundSettings: View {
     @EnvironmentObject private var store: ReminderStore
     @Environment(\.scenePhase) private var phase

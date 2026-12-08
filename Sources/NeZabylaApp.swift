@@ -8,6 +8,14 @@ import CoreText
     @Published private(set) var reminders: [Reminder] = []
     @Published var warning: String? = nil
     @Published private(set) var tone: NoticeTone = .selected
+    @Published private(set) var character: ReminderCharacter = .selected
+    func selectCharacter(_ choice: ReminderCharacter) {
+        guard choice != character else { return }
+        choice.persist()
+        character = choice
+        dirty = true
+        Task { await replan() }
+    }
     @Published private(set) var soundPermission: UNNotificationSetting = .notSupported
     private let testID = "nezabyla.sound-test"
     func selectTone(_ choice: NoticeTone) {
@@ -96,6 +104,7 @@ import CoreText
             dirty = false
             let snapshot = reminders
             let tone = self.tone
+            let character = self.character
             let plan = Planner.plan(snapshot, now: Date())
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
@@ -111,7 +120,7 @@ import CoreText
                 let content = UNMutableNotificationContent()
                 content.title = "Не забыла?"
                 content.sound = notificationSound(tone)
-                content.body = r.body(at: n.index)
+                content.body = r.body(at: n.index, character: character)
                 if !r.medication && r.rule != .once {
                     content.subtitle = n.occurrence.formatted(date: .abbreviated, time: .shortened)
                 }
