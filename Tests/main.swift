@@ -349,3 +349,36 @@ leapYearTask.start = annualDate(2028,2,29)
 leapYearTask.rule = .yearly
 check(leapYearTask.occurrences(from: leapYearTask.start, through: annualDate(2032,2,29), calendar: c) == [annualDate(2028,2,29), annualDate(2029,2,28), annualDate(2030,2,28), annualDate(2031,2,28), annualDate(2032,2,29)], "February 29 uses February 28 in non-leap years and returns to February 29")
 check(RepeatRule.allCases.contains(.yearly) && RepeatRule.yearly.label == "Раз в год", "Annual recurrence available in editor")
+
+
+// Multi-month calendar recurrence, including a dedicated six-month option.
+for step in 1...12 {
+    var multiMonth = Reminder()
+    multiMonth.rule = .months
+    multiMonth.interval = step
+    multiMonth.start = annualDate(2027,1,15)
+    let expected = (0...3).map { c.date(byAdding: .month, value: $0 * step, to: multiMonth.start)! }
+    check(multiMonth.occurrences(from: expected[0], through: expected[3], calendar: c) == expected, "Calendar month interval: \(step)")
+}
+var halfYearTask = Reminder()
+halfYearTask.rule = .halfYearly
+halfYearTask.start = annualDate(2027,8,31)
+halfYearTask.automaticRetry = true
+halfYearTask.retryMinutes = 20
+let halfFirst = halfYearTask.start
+let halfSecond = annualDate(2028,2,29)
+let halfThird = annualDate(2028,8,31)
+check(halfYearTask.occurrences(from: halfFirst, through: halfThird, calendar: c) == [halfFirst, halfSecond, halfThird], "Half-year recurrence preserves original day after short month")
+check(halfYearTask.applyAction(due: halfFirst, now: halfFirst.addingTimeInterval(3600), snooze: false, calendar: c), "Complete half-year task late")
+let halfPlan = Planner.plan([halfYearTask], now: halfFirst.addingTimeInterval(3600), calendar: c)
+check(halfPlan.first?.fire == halfSecond && halfPlan.contains { $0.fire == halfSecond.addingTimeInterval(1200) }, "Half-year next occurrence and retries remain anchored")
+let restoredHalfYear = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(halfYearTask))
+check(restoredHalfYear.rule == .halfYearly && restoredHalfYear.completed == halfYearTask.completed, "Half-year rule and history persist")
+var shortMonthTask = Reminder()
+shortMonthTask.rule = .months
+shortMonthTask.interval = 2
+shortMonthTask.start = annualDate(2027,12,31)
+check(shortMonthTask.occurrences(from: shortMonthTask.start, through: annualDate(2028,8,31), calendar: c) == [annualDate(2027,12,31), annualDate(2028,2,29), annualDate(2028,4,30), annualDate(2028,6,30), annualDate(2028,8,31)], "Multi-month end-of-month fallback never drifts")
+let restoredMonths = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(shortMonthTask))
+check(restoredMonths.rule == .months && restoredMonths.interval == 2, "Custom month interval persists")
+check(RepeatRule.halfYearly.label == "Раз в полгода", "Dedicated half-year menu item")

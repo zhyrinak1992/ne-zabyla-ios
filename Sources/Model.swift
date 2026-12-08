@@ -1,7 +1,7 @@
 import Foundation
 
 enum RepeatRule: String, Codable, CaseIterable, Identifiable {
-    case once, daily, weekdays, selected, monthly, yearly, days, weeks
+    case once, daily, weekdays, selected, monthly, halfYearly, yearly, days, weeks, months
     var id: String { rawValue }
     var label: String { switch self {
     case .once: return "Без повтора"
@@ -9,9 +9,11 @@ enum RepeatRule: String, Codable, CaseIterable, Identifiable {
     case .weekdays: return "По будням"
     case .selected: return "По дням недели"
     case .monthly: return "Раз в месяц"
+    case .halfYearly: return "Раз в полгода"
     case .yearly: return "Раз в год"
     case .days: return "Через несколько дней"
     case .weeks: return "Через несколько недель"
+    case .months: return "Через несколько месяцев"
     } }
 }
 struct ClockTime: Codable, Equatable {
@@ -74,7 +76,7 @@ struct Reminder: Codable, Identifiable {
                 return "\(label) в \(time)"
             }.joined(separator: ", ")
         }
-        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .yearly: return "Ежегодно, \(start.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ru_RU")))) в \(t)"; case .days: return interval == 1 ? "Каждый день в \(t)" : "Каждые \(interval) дн. в \(t)"; case .weeks: return interval == 1 ? "Каждую неделю в \(t)" : "Каждые \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
+        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .halfYearly: return "Раз в полгода, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .months: return "Каждые \(interval) мес., \(Calendar.current.component(.day, from: start))-го в \(t)"; case .yearly: return "Ежегодно, \(start.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ru_RU")))) в \(t)"; case .days: return interval == 1 ? "Каждый день в \(t)" : "Каждые \(interval) дн. в \(t)"; case .weeks: return interval == 1 ? "Каждую неделю в \(t)" : "Каждые \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
     }
     func key(_ date: Date) -> String { String(Int(date.timeIntervalSince1970.rounded())) }
     func occurrences(from: Date, through: Date, calendar c: Calendar = .current) -> [Date] {
@@ -93,6 +95,14 @@ struct Reminder: Codable, Identifiable {
             case .weekdays: match = (2...6).contains(w)
             case .selected: match = weekdays.contains(w)
             case .monthly: match = c.component(.day, from: d) == c.component(.day, from: start)
+            case .halfYearly, .months:
+                let firstMonth = c.dateInterval(of: .month, for: a)?.start ?? a
+                let currentMonth = c.dateInterval(of: .month, for: d)?.start ?? d
+                let elapsedMonths = c.dateComponents([.month], from: firstMonth, to: currentMonth).month ?? 0
+                let step = rule == .halfYearly ? 6 : max(1, interval)
+                let originalDay = c.component(.day, from: start)
+                let lastDay = c.range(of: .day, in: .month, for: d)?.count ?? 31
+                match = elapsedMonths % step == 0 && c.component(.day, from: d) == min(originalDay, lastDay)
             case .yearly:
                 let original = c.dateComponents([.month, .day], from: start)
                 let current = c.dateComponents([.month, .day], from: d)

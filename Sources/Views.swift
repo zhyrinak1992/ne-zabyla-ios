@@ -323,7 +323,7 @@ struct HomeView: View {
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.9.8").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.9.9").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -579,15 +579,22 @@ struct ReminderEditor: View {
         self.editing = editing
         self.sourceThoughtID = sourceThoughtID
     }
-    private var customInterval: Bool { reminder.rule == .days || reminder.rule == .weeks }
-    private var intervalLimit: Int { reminder.rule == .weeks ? 52 : 365 }
+    private var customInterval: Bool { reminder.rule == .days || reminder.rule == .weeks || reminder.rule == .months }
+    private var intervalLimit: Int { reminder.rule == .months ? 12 : reminder.rule == .weeks ? 52 : 365 }
+    private var intervalQuantityLabel: String {
+        switch reminder.rule {
+        case .months: return "Количество месяцев"
+        case .weeks: return "Количество недель"
+        default: return "Количество дней"
+        }
+    }
     private var intervalValid: Bool {
         guard customInterval else { return true }
         guard let n = Int(intervalText) else { return false }
         return (1...intervalLimit).contains(n)
     }
     private var repeatChoice: Binding<RepeatRule> {
-        Binding(get: { reminder.rule == .weeks ? .days : reminder.rule }, set: { choice in
+        Binding(get: { customInterval ? .days : reminder.rule }, set: { choice in
             if choice == .days && customInterval { return }
             reminder.rule = choice
             if choice == .days { intervalText = String(reminder.interval) }
@@ -617,7 +624,7 @@ struct ReminderEditor: View {
                 Section("Когда") {
                     DatePicker("Дата и время", selection: $reminder.start, displayedComponents: [.date,.hourAndMinute])
                     Picker("Повтор", selection: repeatChoice) {
-                        ForEach(RepeatRule.allCases.filter { $0 != .weeks }) { rule in
+                        ForEach(RepeatRule.allCases.filter { $0 != .weeks && $0 != .months }) { rule in
                             Text(rule == .days ? "Настроить…" : rule.label).tag(rule)
                         }
                     }
@@ -626,15 +633,16 @@ struct ReminderEditor: View {
                         Picker("Единица повтора", selection: $reminder.rule) {
                             Text("Дни").tag(RepeatRule.days)
                             Text("Недели").tag(RepeatRule.weeks)
+                            Text("Месяцы").tag(RepeatRule.months)
                         }
                         HStack {
-                            Text(reminder.rule == .days ? "Количество дней" : "Количество недель")
+                            Text(intervalQuantityLabel)
                             Spacer()
                             TextField("Число", text: $intervalText)
                                 .keyboardType(.numberPad)
                                 .multilineTextAlignment(.trailing)
                                 .frame(minWidth: 60, maxWidth: 100)
-                                .accessibilityLabel(reminder.rule == .days ? "Количество дней" : "Количество недель")
+                                .accessibilityLabel(intervalQuantityLabel)
                         }
                         if !intervalValid {
                             Text("Введи число от 1 до \(intervalLimit).")
@@ -653,6 +661,7 @@ struct ReminderEditor: View {
                     if intervalValid {
                         Text(reminder.summary).font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(accent)
                     }
+                    if reminder.rule == .months || reminder.rule == .halfYearly { Text("Если нужного числа нет, напомню в последний день месяца. Следующие даты сохранят исходное число.").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                     if reminder.rule == .monthly { Text("Если такого числа в месяце нет, этот месяц пропускается.").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                     if reminder.rule == .yearly, Calendar.current.component(.month, from: reminder.start) == 2, Calendar.current.component(.day, from: reminder.start) == 29 { Text("В невисокосные годы напоминание придёт 28 февраля.").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                 }
