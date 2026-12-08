@@ -325,3 +325,27 @@ quietDefer.start = dt(27,18)
 check(quietDefer.deferOccurrence(due: dt(27,18), now: dt(27,19), choice: .tomorrow, calendar: c), "Ordinary one-time deferral with auto retry off")
 let quietDeferPlan = Planner.plan([quietDefer], now: dt(27,19), calendar: c)
 check(quietDeferPlan.count == 1 && quietDeferPlan.first?.fire == dt(28,18), "Deferred quiet task gets exactly one notification")
+
+
+// Calendar-year recurrence (not a fixed 365-day interval).
+func annualDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 9) -> Date {
+    c.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+}
+var yearlyTask = Reminder()
+yearlyTask.start = annualDate(2027,3,1)
+yearlyTask.rule = .yearly
+yearlyTask.automaticRetry = true
+yearlyTask.retryMinutes = 15
+let yearFirst = yearlyTask.start
+let yearNext = annualDate(2028,3,1)
+check(yearlyTask.occurrences(from: yearFirst, through: annualDate(2029,3,1), calendar: c) == [yearFirst, yearNext, annualDate(2029,3,1)], "Yearly repeats on same calendar date through leap year")
+check(yearlyTask.applyAction(due: yearFirst, now: yearFirst.addingTimeInterval(1800), snooze: false, calendar: c), "Complete annual task late")
+let yearPlan = Planner.plan([yearlyTask], now: yearFirst.addingTimeInterval(1800), calendar: c)
+check(yearPlan.first?.fire == yearNext && yearPlan.contains { $0.fire == yearNext.addingTimeInterval(900) }, "Next year's date and retry interval unchanged after completion")
+let restoredYearly = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(yearlyTask))
+check(restoredYearly.rule == .yearly && restoredYearly.completed == yearlyTask.completed, "Annual rule and history survive persistence")
+var leapYearTask = Reminder()
+leapYearTask.start = annualDate(2028,2,29)
+leapYearTask.rule = .yearly
+check(leapYearTask.occurrences(from: leapYearTask.start, through: annualDate(2032,2,29), calendar: c) == [annualDate(2028,2,29), annualDate(2029,2,28), annualDate(2030,2,28), annualDate(2031,2,28), annualDate(2032,2,29)], "February 29 uses February 28 in non-leap years and returns to February 29")
+check(RepeatRule.allCases.contains(.yearly) && RepeatRule.yearly.label == "Раз в год", "Annual recurrence available in editor")

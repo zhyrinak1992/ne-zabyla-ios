@@ -1,7 +1,7 @@
 import Foundation
 
 enum RepeatRule: String, Codable, CaseIterable, Identifiable {
-    case once, daily, weekdays, selected, monthly, days, weeks
+    case once, daily, weekdays, selected, monthly, yearly, days, weeks
     var id: String { rawValue }
     var label: String { switch self {
     case .once: return "Без повтора"
@@ -9,6 +9,7 @@ enum RepeatRule: String, Codable, CaseIterable, Identifiable {
     case .weekdays: return "По будням"
     case .selected: return "По дням недели"
     case .monthly: return "Раз в месяц"
+    case .yearly: return "Раз в год"
     case .days: return "Через несколько дней"
     case .weeks: return "Через несколько недель"
     } }
@@ -73,7 +74,7 @@ struct Reminder: Codable, Identifiable {
                 return "\(label) в \(time)"
             }.joined(separator: ", ")
         }
-        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .days: return interval == 1 ? "Каждый день в \(t)" : "Каждые \(interval) дн. в \(t)"; case .weeks: return interval == 1 ? "Каждую неделю в \(t)" : "Каждые \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
+        switch rule { case .once: return start.formatted(date: .abbreviated, time: .shortened); case .monthly: return "Ежемесячно, \(Calendar.current.component(.day, from: start))-го в \(t)"; case .yearly: return "Ежегодно, \(start.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "ru_RU")))) в \(t)"; case .days: return interval == 1 ? "Каждый день в \(t)" : "Каждые \(interval) дн. в \(t)"; case .weeks: return interval == 1 ? "Каждую неделю в \(t)" : "Каждые \(interval) нед. в \(t)"; default: return "\(rule.label) в \(t)" }
     }
     func key(_ date: Date) -> String { String(Int(date.timeIntervalSince1970.rounded())) }
     func occurrences(from: Date, through: Date, calendar c: Calendar = .current) -> [Date] {
@@ -92,6 +93,12 @@ struct Reminder: Codable, Identifiable {
             case .weekdays: match = (2...6).contains(w)
             case .selected: match = weekdays.contains(w)
             case .monthly: match = c.component(.day, from: d) == c.component(.day, from: start)
+            case .yearly:
+                let original = c.dateComponents([.month, .day], from: start)
+                let current = c.dateComponents([.month, .day], from: d)
+                // February 29 is observed on February 28 in non-leap years.
+                let lastDay = c.range(of: .day, in: .month, for: d)?.count ?? 31
+                match = current.month == original.month && current.day == min(original.day ?? 1, lastDay)
             case .days: match = delta % max(1, interval) == 0
             case .weeks: match = delta % (7 * max(1, interval)) == 0
             }

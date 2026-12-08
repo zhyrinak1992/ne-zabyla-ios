@@ -125,7 +125,7 @@ import CoreText
         r.openOccurrences(at: now).last
     }
     func nextDue(_ r: Reminder, now: Date = Date()) -> Date? {
-        r.displayedOccurrences(from: now, through: now.addingTimeInterval(366*86400))
+        r.displayedOccurrences(from: now, through: Calendar.current.date(byAdding: .day, value: 366, to: now) ?? now)
             .first { r.completed[r.key($0)] == nil }.map { r.displayDate($0) }
     }
     func mark(_ id: UUID, due: Date, snooze: Bool, sourceFire: Date? = nil, deferChoice: DeferChoice? = nil) async {
