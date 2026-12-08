@@ -6,6 +6,8 @@ import CoreText
 @MainActor final class ReminderStore: ObservableObject {
     static let shared = ReminderStore()
     @Published private(set) var reminders: [Reminder] = []
+    @Published private(set) var notebook = ThoughtNotebook()
+    private var notebookReadable = true
     @Published var warning: String? = nil
     @Published private(set) var tone: NoticeTone = .selected
     @Published private(set) var character: ReminderCharacter = .selected
@@ -59,6 +61,47 @@ import CoreText
             do { reminders = try JSONDecoder().decode([Reminder].self, from: data) }
             catch { warning = "Не удалось прочитать сохранённые напоминания." }
         }
+        if let data = UserDefaults.standard.data(forKey: ThoughtNotebook.preferenceKey) {
+            do { notebook = try JSONDecoder().decode(ThoughtNotebook.self, from: data) }
+            catch { notebookReadable = false }
+        }
+    }
+    private func persistNotebook(_ next: ThoughtNotebook) -> Bool {
+        guard notebookReadable, let data = try? JSONEncoder().encode(next) else { return false }
+        UserDefaults.standard.set(data, forKey: ThoughtNotebook.preferenceKey)
+        notebook = next
+        return true
+    }
+    var notebookAvailable: Bool { notebookReadable }
+    func saveThought(_ note: Thought) -> Bool {
+        var next = notebook
+        guard next.upsert(note) else { return false }
+        return persistNotebook(next)
+    }
+    func removeThought(_ id: UUID) -> Bool {
+        var next = notebook
+        next.remove(id)
+        return persistNotebook(next)
+    }
+    func convertThought(_ id: UUID, to reminder: Reminder) -> Bool {
+        guard notebookReadable, notebook.notes.contains(where: { $0.id == id }),
+              reminder.id == id, !reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              reminder.start > Date(),
+              !reminders.contains(where: { $0.id == id }) else { return false }
+        var nextNotebook = notebook
+        nextNotebook.remove(id)
+        let nextReminders = reminders + [reminder]
+        // Encode both before writing, persist the reminder first. If interrupted,
+        // keeping a note is safer than losing it. A shared ID prevents duplication.
+        guard let reminderData = try? JSONEncoder().encode(nextReminders),
+              let noteData = try? JSONEncoder().encode(nextNotebook) else { return false }
+        UserDefaults.standard.set(reminderData, forKey: file)
+        UserDefaults.standard.set(noteData, forKey: ThoughtNotebook.preferenceKey)
+        reminders = nextReminders
+        notebook = nextNotebook
+        dirty = true
+        Task { await authorizeAndPlan() }
+        return true
     }
     func save() { do { UserDefaults.standard.set(try JSONEncoder().encode(reminders), forKey: file) } catch { warning = "Не удалось сохранить данные." } }
     func upsert(_ r: Reminder) { if let i = reminders.firstIndex(where: { $0.id == r.id }) { reminders[i] = r } else { reminders.append(r) }; save(); Task { await authorizeAndPlan() } }

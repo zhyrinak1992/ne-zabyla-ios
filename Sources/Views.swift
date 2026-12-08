@@ -270,6 +270,7 @@ struct HomeView: View {
     @State private var draft: Reminder?
     @State private var showAdd = false
     @State private var showSettings = false
+    @State private var showNotebook = false
     @State private var section: ReminderSection = .all
     @State private var showSections = false
     @State private var expandedToday: UUID?
@@ -305,6 +306,7 @@ struct HomeView: View {
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
+        .sheet(isPresented: $showNotebook) { NotebookView() }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
         .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("Очередь уведомлений") {
             if let count = store.scheduledCount {
@@ -313,7 +315,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.9.1. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.2. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -352,6 +354,7 @@ struct HomeView: View {
                     }
                 }
                 sectionTile(.all, count: (groups[.all] ?? []).count)
+                notebookTile
             }
             Text(section.title).font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
             if visible.isEmpty {
@@ -466,6 +469,23 @@ struct HomeView: View {
         }
     }
 
+    private var notebookTile: some View {
+        Button { showNotebook = true } label: {
+            HStack(spacing: 9) {
+                Image(systemName: "note.text").font(.system(size: 15))
+                Text("Выгрузить из головы").font(typeface.font(.subheadline))
+                Spacer()
+                Text(String(store.notebook.notes.count)).font(typeface.font(.subheadline)).monospacedDigit()
+                Image(systemName: "chevron.right").font(.system(size: 11)).foregroundStyle(accent)
+            }.padding(.horizontal, 11).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .foregroundStyle(ink)
+                .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 9))
+                .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accent.opacity(0.16), lineWidth: 0.7))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+        .accessibilityLabel("Выгрузить из головы, записей: \(store.notebook.notes.count)")
+    }
     private func sectionTile(_ kind: ReminderSection, count: Int) -> some View {
         Button { section = kind } label: {
             Group {
@@ -544,13 +564,16 @@ struct ReminderEditor: View {
     @Environment(\.dismiss) var dismiss
     @State var reminder: Reminder
     var editing = false
+    private let sourceThoughtID: UUID?
+    @State private var conversionError = false
     @State private var confirmDelete = false
     @State private var custom = false
     @State private var intervalText: String
-    init(reminder: Reminder, editing: Bool = false) {
+    init(reminder: Reminder, editing: Bool = false, sourceThoughtID: UUID? = nil) {
         _reminder = State(initialValue: reminder)
         _intervalText = State(initialValue: String(reminder.interval))
         self.editing = editing
+        self.sourceThoughtID = sourceThoughtID
     }
     private var customInterval: Bool { reminder.rule == .days || reminder.rule == .weeks }
     private var intervalLimit: Int { reminder.rule == .weeks ? 52 : 365 }
@@ -568,7 +591,8 @@ struct ReminderEditor: View {
     }
     var valid: Bool {
         !reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        (reminder.rule != .selected || !reminder.weekdays.isEmpty) && intervalValid
+        (reminder.rule != .selected || !reminder.weekdays.isEmpty) && intervalValid &&
+        (sourceThoughtID == nil || reminder.start > Date())
     }
     var body: some View {
         NavigationStack {
@@ -621,8 +645,13 @@ struct ReminderEditor: View {
                     if reminder.rule == .monthly { Text("Если такого числа в месяце нет, этот месяц пропускается.").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                 }
                 if editing { Section { Toggle("Напоминание включено", isOn: $reminder.enabled); Button("Удалить напоминание", role: .destructive) { confirmDelete = true } } }
-            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { if customInterval, let n = Int(intervalText) { reminder.interval = n }; reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; store.upsert(reminder); dismiss() }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
-        }.onAppear { custom = !reminder.customTimes.isEmpty }
+            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { if customInterval, let n = Int(intervalText) { reminder.interval = n }; reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; if let sourceThoughtID { if store.convertThought(sourceThoughtID, to: reminder) { dismiss() } else { conversionError = true } } else { store.upsert(reminder); dismiss() } }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
+        }.alert("Не удалось создать напоминание", isPresented: $conversionError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Выбери будущую дату и время. Запись в блокноте сохранена. Если напоминание уже создано, его можно найти в разделе «Все напоминания».")
+        }
+        .onAppear { custom = !reminder.customTimes.isEmpty }
         .onChange(of: intervalText) { text in
             if customInterval, let n = Int(text), (1...intervalLimit).contains(n) { reminder.interval = n }
         }
@@ -632,6 +661,136 @@ struct ReminderEditor: View {
     }
 }
 
+private struct NotebookView: View {
+    @EnvironmentObject private var store: ReminderStore
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var draft: Thought?
+    @State private var converting: Thought?
+    private var palette: Palette { theme.palette }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Всё, что крутится в голове. Просто запиши — без даты и времени.")
+                        .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                    if !store.notebookAvailable {
+                        Text("Не удалось прочитать записи. Они не будут перезаписаны.")
+                            .foregroundStyle(.red)
+                    } else if store.notebook.notes.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Image(systemName: "note.text").font(.system(size: 28, weight: .light)).foregroundStyle(palette.accent)
+                            Text("Здесь пока тихо").font(typeface.font(.title3))
+                            Text("Оставь здесь любую мысль, чтобы не держать её в голове.")
+                                .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(16)
+                            .background(Color.white.opacity(0.8), in: RoundedRectangle(cornerRadius: 12))
+                    } else {
+                        ForEach(store.notebook.ordered) { note in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Button { draft = note } label: {
+                                    HStack(alignment: .top) {
+                                        Text(note.text).font(typeface.font(.body))
+                                            .multilineTextAlignment(.leading)
+                                            .foregroundStyle(palette.ink)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                        Image(systemName: "pencil").font(.system(size: 14))
+                                            .foregroundStyle(palette.accent)
+                                    }.contentShape(Rectangle())
+                                }.buttonStyle(.plain)
+                                HStack {
+                                    Text(note.created.formatted(date: .abbreviated, time: .omitted))
+                                        .font(typeface.font(.caption)).foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button { converting = note } label: {
+                                        Label("Напомнить", systemImage: "bell")
+                                            .font(typeface.font(.subheadline))
+                                            .foregroundStyle(palette.accent)
+                                            .padding(.vertical, 8)
+                                    }.buttonStyle(.plain)
+                                }
+                            }.padding(12)
+                                .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(palette.accent.opacity(0.12), lineWidth: 0.7))
+                        }
+                    }
+                }.padding(20)
+            }.safeAreaInset(edge: .bottom) {
+                Button { draft = Thought() } label: {
+                    Label("Записать мысль", systemImage: "plus")
+                        .font(typeface.font(.body, weight: .medium))
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .foregroundStyle(palette.buttonText)
+                        .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
+                }.buttonStyle(.plain).disabled(!store.notebookAvailable)
+                    .padding(.horizontal, 20).padding(.vertical, 10)
+                    .background(palette.paper.opacity(0.94))
+            }
+            .background { BrandBackground() }
+            .navigationTitle("Выгрузить из головы")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+        }.font(typeface.font(.body)).tint(palette.accent)
+            .sheet(item: $draft) { note in ThoughtEditor(note: note) }
+            .sheet(item: $converting) { note in
+                ReminderEditor(reminder: note.reminderDraft(), sourceThoughtID: note.id)
+            }
+    }
+}
+private struct ThoughtEditor: View {
+    @EnvironmentObject private var store: ReminderStore
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var note: Thought
+    @State private var confirmDelete = false
+    @State private var failed = false
+    @FocusState private var focused: Bool
+    init(note: Thought) { _note = State(initialValue: note) }
+    private var exists: Bool { store.notebook.notes.contains { $0.id == note.id } }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Что у тебя на уме?", text: $note.text, axis: .vertical)
+                        .lineLimit(4...12).focused($focused)
+                        .foregroundStyle(theme.palette.ink)
+                } footer: {
+                    Text("Никаких сроков и уведомлений. Просто оставь мысль здесь.")
+                }
+                if exists {
+                    Section {
+                        Button("Удалить запись", role: .destructive) { confirmDelete = true }
+                    }
+                }
+            }.scrollContentBackground(.hidden).background { BrandBackground() }
+                .font(typeface.font(.body)).tint(theme.palette.accent)
+                .navigationTitle(exists ? "Редактировать мысль" : "Новая мысль")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Сохранить") {
+                            if store.saveThought(note) { dismiss() } else { failed = true }
+                        }.disabled(note.cleanedText.isEmpty)
+                    }
+                }
+                .confirmationDialog("Удалить эту запись?", isPresented: $confirmDelete) {
+                    Button("Удалить", role: .destructive) {
+                        if store.removeThought(note.id) { dismiss() } else { failed = true }
+                    }
+                }
+                .alert("Не удалось сохранить изменения", isPresented: $failed) {
+                    Button("OK", role: .cancel) {}
+                }
+        }.onAppear { if !exists { focused = true } }
+    }
+}
 private struct CharacterSettings: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green

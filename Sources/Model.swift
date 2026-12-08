@@ -198,6 +198,45 @@ enum DailyDelight {
         return phrases[max(0, ordinal) % phrases.count]
     }
 }
+// Unscheduled thoughts are stored separately and never enter Planner.plan.
+struct Thought: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var text = ""
+    var created = Date()
+    var updated = Date()
+    var cleanedText: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+    func reminderDraft(now: Date = Date()) -> Reminder {
+        var reminder = Reminder()
+        // Reuse the note ID to prevent duplicate reminders after an interrupted transfer.
+        reminder.id = id
+        reminder.title = cleanedText
+        reminder.start = now.addingTimeInterval(3600)
+        return reminder
+    }
+}
+struct ThoughtNotebook: Codable, Equatable {
+    static let preferenceKey = "thoughts.v1"
+    private(set) var notes: [Thought] = []
+    var ordered: [Thought] {
+        notes.sorted { $0.updated == $1.updated ? $0.id.uuidString < $1.id.uuidString : $0.updated > $1.updated }
+    }
+    @discardableResult
+    mutating func upsert(_ draft: Thought, now: Date = Date()) -> Bool {
+        guard !draft.cleanedText.isEmpty else { return false }
+        var note = draft
+        note.text = draft.cleanedText
+        note.updated = now
+        if let i = notes.firstIndex(where: { $0.id == note.id }) {
+            note.created = notes[i].created
+            notes[i] = note
+        } else {
+            note.created = now
+            notes.append(note)
+        }
+        return true
+    }
+    mutating func remove(_ id: UUID) { notes.removeAll { $0.id == id } }
+}
 struct PlannedNotice: Equatable {
     var reminderID: UUID; var occurrence: Date; var fire: Date; var index: Int
     var id: String { "\(reminderID.uuidString)|\(Int(occurrence.timeIntervalSince1970.rounded()))|\(Int(fire.timeIntervalSince1970.rounded()))" }

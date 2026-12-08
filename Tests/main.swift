@@ -231,3 +231,28 @@ rotating.vary = false
 check(restoredRotation.prepare([two], reminders: [rotating], character: .humorous).isEmpty, "Disabled variation does not consume new variants")
 check(rotating.body(at: 0, character: .humorous, variant: 23) == rotating.title, "Original text unaffected by variant")
 rotationDefaults.removePersistentDomain(forName: rotationSuite)
+
+var notebook = ThoughtNotebook()
+var idea = Thought()
+idea.text = "  Купить подарок\nУточнить размер  "
+let thoughtTime = dt(27,8)
+check(notebook.upsert(idea, now: thoughtTime), "Save multiline unscheduled thought")
+check(notebook.notes.count == 1 && notebook.notes[0].text == "Купить подарок\nУточнить размер", "Thought preserves lines and trims outer whitespace")
+var blankIdea = Thought()
+blankIdea.text = " \n "
+check(!notebook.upsert(blankIdea) && notebook.notes.count == 1, "Blank thought rejected")
+let beforeDraft = notebook
+let ideaReminder = notebook.notes[0].reminderDraft(now: thoughtTime)
+check(ideaReminder.id == idea.id && ideaReminder.title == notebook.notes[0].text && ideaReminder.rule == .once && ideaReminder.start > thoughtTime, "Conversion draft retains note identity and text")
+check(notebook == beforeDraft, "Opening or cancelling conversion does not consume note")
+check(Planner.plan([], now: thoughtTime, calendar: c).isEmpty, "Unscheduled notes never enter notification queue")
+idea.text = "Купить подарок для мамы"
+check(notebook.upsert(idea, now: dt(27,9)) && notebook.notes.count == 1, "Editing note does not duplicate")
+check(notebook.notes[0].created == thoughtTime && notebook.notes[0].updated == dt(27,9), "Thought creation date preserved")
+var anotherIdea = Thought()
+anotherIdea.text = "Почитать книгу"
+check(notebook.upsert(anotherIdea, now: dt(27,10)) && notebook.ordered.first?.id == anotherIdea.id, "Most recently updated note first")
+let restoredNotebook = try! JSONDecoder().decode(ThoughtNotebook.self, from: JSONEncoder().encode(notebook))
+check(restoredNotebook == notebook, "Notebook survives serialization")
+notebook.remove(idea.id)
+check(notebook.notes.count == 1 && notebook.notes.first?.id == anotherIdea.id, "Removing converted or deleted note preserves other notes")
