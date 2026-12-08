@@ -19,6 +19,16 @@ struct ClockTime: Codable, Equatable {
     var label: String { String(format: "%02d:%02d", hour, minute) }
     func date(calendar: Calendar = .current) -> Date { calendar.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date() }
 }
+enum DeferChoice: String {
+    case tomorrow = "TOMORROW"
+    case tomorrowMorning = "TOMORROW_MORNING"
+    func date(from now: Date, due: Date, calendar c: Calendar = .current) -> Date? {
+        guard let day = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: now)) else { return nil }
+        let clock = ClockTime(due, calendar: c)
+        return c.date(bySettingHour: self == .tomorrowMorning ? 9 : clock.hour,
+                      minute: self == .tomorrowMorning ? 0 : clock.minute, second: 0, of: day)
+    }
+}
 struct Reminder: Codable, Identifiable {
     var id = UUID()
     var title = ""
@@ -93,12 +103,42 @@ struct Reminder: Codable, Identifiable {
         }
         return result
     }
+    // Cross-day postponement changes the displayed due date without moving
+    // the underlying recurrence or its completion identity.
+    func displayDate(_ due: Date, calendar c: Calendar = .current) -> Date {
+        guard !medication, let anchor = snoozed[key(due)], !c.isDate(anchor, inSameDayAs: due) else { return due }
+        return anchor
+    }
+    func displayedOccurrences(from: Date, through: Date, calendar c: Calendar = .current) -> [Date] {
+        let dates = occurrences(from: min(from, c.startOfDay(for: start)), through: through, calendar: c)
+        return dates.filter {
+            let display = displayDate($0, calendar: c)
+            return display >= from && display <= through
+        }.sorted { displayDate($0, calendar: c) < displayDate($1, calendar: c) }
+    }
     // Only the most recent medication occurrence can be marked. Older
     // ordinary occurrences remain independently open until completed.
     func openOccurrences(at now: Date, calendar c: Calendar = .current) -> [Date] {
         let dates = occurrences(from: c.startOfDay(for: start), through: now, calendar: c)
         if medication { return dates.suffix(1).filter { completed[key($0)] == nil } }
-        return dates.filter { completed[key($0)] == nil }
+        return dates.filter { completed[key($0)] == nil && displayDate($0, calendar: c) <= now }
+            .sorted { displayDate($0, calendar: c) < displayDate($1, calendar: c) }
+    }
+    @discardableResult
+    mutating func deferOccurrence(due: Date, now: Date, choice: DeferChoice, sourceFire: Date? = nil, calendar c: Calendar = .current) -> Bool {
+        guard !medication, let target = choice.date(from: now, due: due, calendar: c), target > now,
+              openOccurrences(at: now, calendar: c).contains(due) else { return false }
+        let k = key(due)
+        if let sourceFire, let anchor = snoozed[k], sourceFire.addingTimeInterval(1) < anchor { return false }
+        if rule == .once {
+            // A one-time task is actually moved: its editor and all sections show the new date.
+            start = target
+            snoozed.removeValue(forKey: k)
+        } else {
+            // Only this occurrence is delayed. Future regular dates stay anchored.
+            snoozed[k] = target
+        }
+        return true
     }
     @discardableResult
     mutating func applyAction(due: Date, now: Date, snooze: Bool, sourceFire: Date? = nil, calendar c: Calendar = .current) -> Bool {
@@ -106,6 +146,8 @@ struct Reminder: Codable, Identifiable {
         guard enabled, due <= now, completed[k] == nil,
               occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
         if medication, openOccurrences(at: now, calendar: c).last.map({ key($0) }) != k { return false }
+        if !medication, let sourceFire, let anchor = snoozed[k],
+           !c.isDate(anchor, inSameDayAs: due), sourceFire.addingTimeInterval(1) < anchor { return false }
         if snooze {
             // A second tap from an old delivered notification must not move
             // an already-snoozed occurrence again. In-app actions are explicit.
@@ -199,9 +241,9 @@ enum DailyDelight {
         guard let tomorrow = c.date(byAdding: .day, value: 1, to: start) else { return nil }
         var count = 0
         for r in reminders where r.enabled {
-            for due in r.occurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c) {
+            for due in r.displayedOccurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c) {
                 count += 1
-                guard due <= now, r.completed[r.key(due)] != nil else { return nil }
+                guard r.displayDate(due, calendar: c) <= now, r.completed[r.key(due)] != nil else { return nil }
             }
         }
         guard count > 0 else { return nil }
@@ -336,7 +378,7 @@ struct Planner {
                     if anchor > now && (!r.medication || next.map({ anchor < $0 }) ?? true) {
                         let notice = PlannedNotice(reminderID: r.id, occurrence: due, fire: anchor, index: r.snoozed[key] == nil ? 0 : 1)
                         chains.append([notice])
-                        if due > now && anchor == due { starts.append(notice) }
+                        if anchor > now { starts.append(notice) }
                     }
                     continue
                 }
@@ -352,7 +394,7 @@ struct Planner {
                 }
                 if let firstNotice = chain.first {
                     chains.append(chain)
-                    if due > now && firstNotice.fire == due { starts.append(firstNotice) }
+                    if anchor > now && firstNotice.fire == anchor { starts.append(firstNotice) }
                 }
             }
             // Interleave occurrence chains with the same fire time, and prefer
@@ -455,12 +497,12 @@ enum ReminderSection: String, CaseIterable, Identifiable {
         case .all: return true
         case .completed: return !r.completed.isEmpty
         case .today:
-            return !r.occurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).isEmpty ||
+            return !r.displayedOccurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).isEmpty ||
                 r.completed.values.contains { c.isDate($0, inSameDayAs: now) }
-        case .overdue: return r.openOccurrences(at: now, calendar: c).contains { $0 < start }
+        case .overdue: return r.openOccurrences(at: now, calendar: c).contains { r.displayDate($0, calendar: c) < start }
         case .upcoming:
             let end = c.date(byAdding: .day, value: 366, to: now) ?? now
-            return r.occurrences(from: tomorrow, through: end, calendar: c).contains { r.completed[r.key($0)] == nil }
+            return r.displayedOccurrences(from: tomorrow, through: end, calendar: c).contains { r.completed[r.key($0)] == nil }
         }
     }
 }

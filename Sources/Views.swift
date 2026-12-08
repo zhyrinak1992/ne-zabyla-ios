@@ -330,7 +330,7 @@ struct HomeView: View {
             } else { Text("Очередь ещё не проверена") }
             Text("Это запас отдельных уведомлений, а не гарантия непрерывных повторов до указанной даты. Открытие приложения пополняет очередь.").font(typeface.font(.footnote)).foregroundStyle(.secondary)
             Button("Обновить очередь") { Task { await store.authorizeAndPlan() } }
-        }; Section("О версии") { Text("Пробная версия 0.9.5. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        }; Section("О версии") { Text("Пробная версия 0.9.6. Звук уведомлений выбирается в настройках. Очередь локальных повторов ограничена; открытие приложения пополняет её.") } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -426,21 +426,21 @@ struct HomeView: View {
         let c = Calendar.current
         let day = c.startOfDay(for: now)
         guard let tomorrow = c.date(byAdding: .day, value: 1, to: day) else { return nil }
-        return r.occurrences(from: day, through: tomorrow.addingTimeInterval(-1)).first
+        return r.displayedOccurrences(from: day, through: tomorrow.addingTimeInterval(-1)).first
     }
 
     private func todayTime(_ r: Reminder, now: Date) -> Date {
-        todayOccurrence(r, now: now) ?? r.completed.values.filter { Calendar.current.isDate($0, inSameDayAs: now) }.max() ?? .distantFuture
+        todayOccurrence(r, now: now).map { r.displayDate($0) } ?? r.completed.values.filter { Calendar.current.isDate($0, inSameDayAs: now) }.max() ?? .distantFuture
     }
 
     private func todayRow(_ r: Reminder, now: Date) -> some View {
         let c = Calendar.current
         let day = c.startOfDay(for: now)
         let scheduled = todayOccurrence(r, now: now)
-        let due = r.openOccurrences(at: now).last(where: { $0 >= day })
+        let due = r.openOccurrences(at: now).last(where: { r.displayDate($0) >= day })
         let marked = scheduled.flatMap { r.completed[r.key($0)] } ??
             (scheduled == nil ? r.completed.values.filter { c.isDate($0, inSameDayAs: now) }.max() : nil)
-        let displayTime = scheduled ?? marked
+        let displayTime = scheduled.map { r.displayDate($0) } ?? marked
         return HStack(spacing: 0) {
             Button {
                 if let due {
@@ -517,7 +517,7 @@ struct HomeView: View {
         let open = r.openOccurrences(at: now)
         let day = Calendar.current.startOfDay(for: now)
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? now
-        let due = section == .overdue ? open.last(where: { $0 < day }) : section == .today ? open.last(where: { $0 >= day }) : section == .upcoming ? nil : open.last
+        let due = section == .overdue ? open.last(where: { r.displayDate($0) < day }) : section == .today ? open.last(where: { r.displayDate($0) >= day }) : section == .upcoming ? nil : open.last
         let candidate = store.nextDue(r, now: section == .upcoming ? tomorrow : now)
         let next = section == .today ? candidate.flatMap { $0 < tomorrow ? $0 : nil } : candidate
         let today = r.completed.values.filter { Calendar.current.isDateInToday($0) }.max()
@@ -540,8 +540,16 @@ struct HomeView: View {
                 }
                 if let due {
                     if let s = r.snoozed[r.key(due)], s > Date() { Text("Отложено до \(s.formatted(date: .omitted, time: .shortened))").font(typeface.font(.subheadline)).foregroundStyle(accent) }
-                    else { Text("Ожидает отметки · \(due.formatted(date: .abbreviated, time: .shortened))").font(typeface.font(.subheadline)).foregroundStyle(accent) }
+                    else { Text("Ожидает отметки · \(r.displayDate(due).formatted(date: .abbreviated, time: .shortened))").font(typeface.font(.subheadline)).foregroundStyle(accent) }
                     HStack { Button { Task { await store.mark(r.id, due: due, snooze: false) } } label: { Text(r.medication ? "Приняла" : "Готово").frame(maxWidth: .infinity).padding(10).background(palette.button, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(palette.buttonText) }; Button { Task { await store.mark(r.id, due: due, snooze: true) } } label: { Text("Через 10 минут").frame(maxWidth: .infinity).padding(10).background(paper, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(accent) } }.font(typeface.font(.subheadline, weight: .medium)).buttonStyle(.plain)
+                    if !r.medication {
+                        Menu {
+                            Button("Завтра") { Task { await store.mark(r.id, due: due, snooze: false, deferChoice: .tomorrow) } }
+                            Button("Завтра утром") { Task { await store.mark(r.id, due: due, snooze: false, deferChoice: .tomorrowMorning) } }
+                        } label: {
+                            Label("Перенести", systemImage: "calendar.badge.clock").font(typeface.font(.subheadline)).foregroundStyle(accent)
+                        }
+                    }
                 }
                 if let next { Text("Следующее: \(next.formatted(date: .abbreviated, time: .shortened))").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                 if due == nil && next == nil && !r.completed.isEmpty { Text("Выполнено").font(typeface.font(.caption)).foregroundStyle(accent) }

@@ -286,3 +286,42 @@ check(independentRetries.contains { $0.reminderID == customRetry.id && $0.fire =
 customRetry.automaticRetry = false
 check(!Planner.plan([customRetry], now: dt(28,7,59), calendar: c).contains { $0.fire == dt(28,8,15) }, "Disabling auto retry still works")
 check(Reminder.validRetryMinutes(0) == 10 && Reminder.validRetryMinutes(1441) == 10 && Reminder.validRetryMinutes(1) == 1 && Reminder.validRetryMinutes(1440) == 1440, "Retry interval bounds")
+
+    
+// Lock-screen calendar deferrals: never complete the task or move future recurrences.
+var filterTask = Reminder()
+filterTask.start = dt(27,18)
+filterTask.title = "Купить фильтр"
+filterTask.automaticRetry = true
+filterTask.retryMinutes = 15
+let oldFilterDue = filterTask.start
+check(filterTask.deferOccurrence(due: oldFilterDue, now: dt(27,18,1), choice: .tomorrowMorning, sourceFire: oldFilterDue, calendar: c), "One-time task postponed from notification")
+check(filterTask.start == dt(28,9) && filterTask.completed.isEmpty, "Tomorrow morning at 09:00 without completing")
+check(!ReminderSection.today.matches(filterTask, now: dt(27,18,2), calendar: c) && ReminderSection.upcoming.matches(filterTask, now: dt(27,18,2), calendar: c), "Postponed task moves to upcoming")
+let filterPlan = Planner.plan([filterTask], now: dt(27,18,2), calendar: c)
+check(filterPlan.first?.fire == dt(28,9) && filterPlan.contains { $0.fire == dt(28,9,15) }, "No alerts tonight; selected retry resumes tomorrow")
+check(!filterTask.applyAction(due: oldFilterDue, now: dt(27,18,3), snooze: false, sourceFire: oldFilterDue, calendar: c), "Old notification cannot complete moved task")
+let filterRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(filterTask))
+check(filterRestored.start == dt(28,9), "Moved date survives restart")
+check(filterTask.deferOccurrence(due: dt(28,9), now: dt(28,11), choice: .tomorrow, calendar: c) && filterTask.start == dt(29,9), "Tomorrow retains scheduled time and can defer repeatedly")
+var recurringDefer = Reminder()
+recurringDefer.start = dt(27,18)
+recurringDefer.rule = .weeks
+recurringDefer.interval = 1
+recurringDefer.automaticRetry = true
+check(recurringDefer.deferOccurrence(due: dt(27,18), now: dt(27,18,1), choice: .tomorrowMorning, calendar: c), "Recurring ordinary task supports individual deferral")
+check(recurringDefer.start == dt(27,18) && recurringDefer.displayDate(dt(27,18), calendar: c) == dt(28,9), "Recurring schedule preserved")
+check(!ReminderSection.today.matches(recurringDefer, now: dt(27,19), calendar: c) && !ReminderSection.overdue.matches(recurringDefer, now: dt(28,8), calendar: c) && ReminderSection.today.matches(recurringDefer, now: dt(28,8), calendar: c), "Recurring deferral displays in correct day and not overdue")
+let recurringDeferPlan = Planner.plan([recurringDefer], now: dt(27,19), calendar: c)
+check(recurringDeferPlan.first?.fire == dt(28,9) && recurringDeferPlan.contains { $0.fire == dt(27,18).addingTimeInterval(7*86400) }, "Deferred alert and future weekly date both reserved")
+check(!recurringDefer.applyAction(due: dt(27,18), now: dt(27,19), snooze: false, sourceFire: dt(27,18), calendar: c), "Stale action rejected after recurring deferral")
+check(recurringDefer.applyAction(due: dt(27,18), now: dt(28,9,1), snooze: false, sourceFire: dt(28,9), calendar: c), "Deferred occurrence can be completed tomorrow")
+var medicineDefer = Reminder()
+medicineDefer.medication = true
+medicineDefer.start = dt(27,8)
+check(!medicineDefer.deferOccurrence(due: dt(27,8), now: dt(27,8,1), choice: .tomorrowMorning, calendar: c), "Calendar deferral prohibited for medication")
+var quietDefer = Reminder()
+quietDefer.start = dt(27,18)
+check(quietDefer.deferOccurrence(due: dt(27,18), now: dt(27,19), choice: .tomorrow, calendar: c), "Ordinary one-time deferral with auto retry off")
+let quietDeferPlan = Planner.plan([quietDefer], now: dt(27,19), calendar: c)
+check(quietDeferPlan.count == 1 && quietDeferPlan.first?.fire == dt(28,18), "Deferred quiet task gets exactly one notification")

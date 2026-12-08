@@ -125,12 +125,17 @@ import CoreText
         r.openOccurrences(at: now).last
     }
     func nextDue(_ r: Reminder, now: Date = Date()) -> Date? {
-        r.occurrences(from: now, through: now.addingTimeInterval(366*86400)).first { r.completed[r.key($0)] == nil }
+        r.displayedOccurrences(from: now, through: now.addingTimeInterval(366*86400))
+            .first { r.completed[r.key($0)] == nil }.map { r.displayDate($0) }
     }
-    func mark(_ id: UUID, due: Date, snooze: Bool, sourceFire: Date? = nil) async {
+    func mark(_ id: UUID, due: Date, snooze: Bool, sourceFire: Date? = nil, deferChoice: DeferChoice? = nil) async {
         guard let i = reminders.firstIndex(where: { $0.id == id }) else { return }
         let now = Date(), key = reminders[i].key(due)
-        guard reminders[i].applyAction(due: due, now: now, snooze: snooze, sourceFire: sourceFire) else { return }
+        if let deferChoice {
+            guard reminders[i].deferOccurrence(due: due, now: now, choice: deferChoice, sourceFire: sourceFire) else { return }
+        } else {
+            guard reminders[i].applyAction(due: due, now: now, snooze: snooze, sourceFire: sourceFire) else { return }
+        }
         save()
         // Invalidate any in-flight reconciliation before the next suspension.
         dirty = true
@@ -169,7 +174,7 @@ import CoreText
                 content.sound = notificationSound(tone)
                 content.body = r.body(at: n.index, character: character, variant: variants[n.id])
                 if !r.medication && r.rule != .once {
-                    content.subtitle = n.occurrence.formatted(date: .abbreviated, time: .shortened)
+                    content.subtitle = r.displayDate(n.occurrence).formatted(date: .abbreviated, time: .shortened)
                 }
                 content.categoryIdentifier = r.medication ? "MED" : "TASK"
                 content.threadIdentifier = r.id.uuidString
@@ -207,15 +212,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         let snooze = UNNotificationAction(identifier: "SNOOZE", title: "Через 10 минут", options: [])
         let done = UNNotificationAction(identifier: "DONE", title: "Готово", options: [])
         let taken = UNNotificationAction(identifier: "DONE", title: "Приняла", options: [])
-        center.setNotificationCategories([UNNotificationCategory(identifier: "TASK", actions: [done,snooze], intentIdentifiers: [], options: []), UNNotificationCategory(identifier: "MED", actions: [taken,snooze], intentIdentifiers: [], options: [])])
+        let tomorrow = UNNotificationAction(identifier: DeferChoice.tomorrow.rawValue, title: "Завтра", options: [])
+        let morning = UNNotificationAction(identifier: DeferChoice.tomorrowMorning.rawValue, title: "Завтра утром", options: [])
+        center.setNotificationCategories([UNNotificationCategory(identifier: "TASK", actions: [done,snooze,tomorrow,morning], intentIdentifiers: [], options: []), UNNotificationCategory(identifier: "MED", actions: [taken,snooze], intentIdentifiers: [], options: [])])
         return true
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound] }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard ["DONE","SNOOZE"].contains(response.actionIdentifier), let raw = response.notification.request.content.userInfo["reminder"] as? String, let id = UUID(uuidString: raw), let time = response.notification.request.content.userInfo["due"] as? Double else { return }
+        let deferChoice = DeferChoice(rawValue: response.actionIdentifier)
+        guard (["DONE","SNOOZE"].contains(response.actionIdentifier) || deferChoice != nil), let raw = response.notification.request.content.userInfo["reminder"] as? String, let id = UUID(uuidString: raw), let time = response.notification.request.content.userInfo["due"] as? Double else { return }
         let fire = (response.notification.request.content.userInfo["fire"] as? Double)
             ?? response.notification.request.identifier.split(separator: "|").last.flatMap { Double($0) }
-        await ReminderStore.shared.mark(id, due: Date(timeIntervalSince1970: time), snooze: response.actionIdentifier == "SNOOZE", sourceFire: fire.map { Date(timeIntervalSince1970: $0) })
+        await ReminderStore.shared.mark(id, due: Date(timeIntervalSince1970: time), snooze: response.actionIdentifier == "SNOOZE", sourceFire: fire.map { Date(timeIntervalSince1970: $0) }, deferChoice: deferChoice)
     }
 }
 @main struct NeZabylaApp: App {
