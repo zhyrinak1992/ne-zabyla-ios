@@ -113,8 +113,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.9.6"
-              assert info["CFBundleVersion"] == "25"
+              assert info["CFBundleShortVersionString"] == "0.9.7"
+              assert info["CFBundleVersion"] == "26"
               import io, wave, hashlib
               sound_digests = set()
               for name in ("air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"):
