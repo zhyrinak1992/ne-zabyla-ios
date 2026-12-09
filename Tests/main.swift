@@ -382,3 +382,35 @@ check(shortMonthTask.occurrences(from: shortMonthTask.start, through: annualDate
 let restoredMonths = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(shortMonthTask))
 check(restoredMonths.rule == .months && restoredMonths.interval == 2, "Custom month interval persists")
 check(RepeatRule.halfYearly.label == "Раз в полгода", "Dedicated half-year menu item")
+
+
+// Automatic local icons and optional manual overrides do not affect planning.
+check(ReminderIcon.infer(title: "Проверка РН-карт", medication: false) == .work, "RN cards choose work icon")
+check(ReminderIcon.infer(title: "Купить картридж", medication: false) == .shopping, "Shopping icon")
+check(ReminderIcon.infer(title: "Позвонить врачу", medication: false) == .phone, "Call intent wins over doctor")
+check(ReminderIcon.infer(title: "Купить таблетки", medication: false) == .shopping, "Purchase intent wins over medicine")
+check(ReminderIcon.infer(title: "Любое название", medication: true) == .medicine, "Medication type wins")
+check(ReminderIcon.infer(title: "Оплатить кредит", medication: false) == .money, "Finance icon")
+check(ReminderIcon.infer(title: "Сделать что-нибудь", medication: false) == .other, "Unknown title falls back")
+var iconTask = Reminder()
+iconTask.title = "Купить картридж"
+iconTask.start = dt(27,9)
+iconTask.rule = .months
+iconTask.interval = 3
+check(iconTask.repeatCaption == "Каждые 3 мес." && iconTask.resolvedIcon == .shopping, "Real schedule caption and auto icon")
+let planBeforeIcon = Planner.plan([iconTask], now: dt(27,8), calendar: c).map { $0.id }
+iconTask.chosenIcon = .work
+check(iconTask.resolvedIcon == .work, "Manual override wins")
+let restoredIcon = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(iconTask))
+check(restoredIcon.chosenIcon == .work && restoredIcon.resolvedIcon == .work, "Manual choice persists")
+check(Planner.plan([iconTask], now: dt(27,8), calendar: c).map { $0.id } == planBeforeIcon, "Icon changes do not affect notifications")
+var oldIconJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(iconTask)) as! [String: Any]
+oldIconJSON.removeValue(forKey: "iconPreference")
+let oldIconData = try! JSONSerialization.data(withJSONObject: oldIconJSON)
+let oldIconTask = try! JSONDecoder().decode(Reminder.self, from: oldIconData)
+check(oldIconTask.chosenIcon == nil && oldIconTask.resolvedIcon == .shopping && oldIconTask.id == iconTask.id, "Old data remains readable and auto-classified")
+iconTask.chosenIcon = nil
+iconTask.title = "Позвонить врачу"
+check(iconTask.resolvedIcon == .phone, "Reset to automatic responds to title changes")
+iconTask.iconPreference = "unknown-future-icon"
+check(iconTask.resolvedIcon == .phone, "Unknown stored preference safely falls back")

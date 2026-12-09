@@ -32,9 +32,89 @@ enum DeferChoice: String {
                       minute: self == .tomorrowMorning ? 0 : clock.minute, second: 0, of: day)
     }
 }
+enum ReminderIcon: String, CaseIterable, Identifiable {
+    case medicine, work, shopping, phone, money, health, home, gift, car, travel, food, pet, calendar, other
+    var id: String { rawValue }
+    var name: String {
+        switch self {
+        case .medicine: return "Лекарства"
+        case .work: return "Работа"
+        case .shopping: return "Покупки"
+        case .phone: return "Звонки"
+        case .money: return "Финансы"
+        case .health: return "Здоровье"
+        case .home: return "Дом"
+        case .gift: return "Праздники"
+        case .car: return "Автомобиль"
+        case .travel: return "Поездки"
+        case .food: return "Еда"
+        case .pet: return "Питомцы"
+        case .calendar: return "События"
+        case .other: return "Прочее"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .medicine: return "pill"
+        case .work: return "list.clipboard"
+        case .shopping: return "bag"
+        case .phone: return "phone"
+        case .money: return "wallet.pass"
+        case .health: return "stethoscope"
+        case .home: return "house"
+        case .gift: return "gift"
+        case .car: return "car"
+        case .travel: return "airplane"
+        case .food: return "fork.knife"
+        case .pet: return "pawprint"
+        case .calendar: return "calendar"
+        case .other: return "bell"
+        }
+    }
+    static func infer(title: String, medication: Bool) -> Self {
+        if medication { return .medicine }
+        let normalized = title.lowercased().replacingOccurrences(of: "ё", with: "е")
+        let words = normalized.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        func has(_ prefixes: [String]) -> Bool {
+            words.contains { word in prefixes.contains { word.hasPrefix($0) } }
+        }
+        // Intent verbs win over objects, e.g. "позвонить врачу" and "купить таблетки".
+        if has(["позвон", "перезвон", "звонок", "звонить", "созвон", "набрать"]) { return .phone }
+        if has(["оплат", "заплат", "погас", "платеж", "кредит", "ипотек", "налог", "рассроч", "перевести"]) { return .money }
+        if has(["куп", "покуп", "заказ", "приобр", "магазин", "забрать"]) { return .shopping }
+        if has(["поздрав", "подар", "юбиле"]) || normalized.contains("день рождения") { return .gift }
+        if has(["таблет", "лекарств", "витамин", "пароксетин", "антидепрессант"]) { return .medicine }
+        if has(["врач", "доктор", "анализ", "обслед", "стоматолог", "поликлиник", "узи"]) { return .health }
+        if has(["заправ", "техосмотр", "автомоб", "машин", "шиномонтаж", "осаго"]) { return .car }
+        if has(["питом", "собак", "кошк", "ветеринар", "кот", "выгул"]) { return .pet }
+        if has(["уборк", "убрат", "стир", "пости", "помы", "полить", "цветы", "пылесос"]) { return .home }
+        if has(["рейс", "самолет", "поездк", "путешеств", "аэропорт", "билет"]) { return .travel }
+        if has(["готовить", "приготов", "обед", "ужин", "завтрак", "рецепт"]) { return .food }
+        if has(["провер", "отчет", "документ", "работ", "сверк", "счет", "накладн", "рнкарт"]) || words.contains("рн") { return .work }
+        if has(["встреч", "мероприят", "запись", "событи"]) { return .calendar }
+        return .other
+    }
+}
 struct Reminder: Codable, Identifiable {
     var id = UUID()
     var title = ""
+    // Missing or unknown values use automatic selection; old records decode unchanged.
+    var iconPreference: String? = nil
+    var chosenIcon: ReminderIcon? {
+        get { iconPreference.flatMap(ReminderIcon.init(rawValue:)) }
+        set { iconPreference = newValue?.rawValue }
+    }
+    var resolvedIcon: ReminderIcon { chosenIcon ?? ReminderIcon.infer(title: title, medication: medication) }
+    var repeatCaption: String {
+        switch rule {
+        case .once: return "Разовое напоминание"
+        case .days: return interval == 1 ? "Каждый день" : "Каждые \(interval) дн."
+        case .weeks: return interval == 1 ? "Каждую неделю" : "Каждые \(interval) нед."
+        case .months: return interval == 1 ? "Раз в месяц" : "Каждые \(interval) мес."
+        case .selected: return days.compactMap { Self.names[$0] }.joined(separator: ", ")
+        default: return rule.label
+        }
+    }
     var start = Date().addingTimeInterval(3600)
     var rule: RepeatRule = .once
     var interval = 2

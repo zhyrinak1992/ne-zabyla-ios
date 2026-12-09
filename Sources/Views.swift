@@ -12,6 +12,39 @@ private struct Palette {
         self.accent = color(accent); self.button = color(button); self.buttonText = color(buttonText)
     }
 }
+private extension ReminderIcon {
+    var tint: Color {
+        switch self {
+        case .medicine: return Color(red: 0.30, green: 0.44, blue: 0.34)
+        case .work: return Color(red: 0.30, green: 0.43, blue: 0.57)
+        case .shopping: return Color(red: 0.55, green: 0.36, blue: 0.18)
+        case .phone: return Color(red: 0.49, green: 0.35, blue: 0.57)
+        case .money: return Color(red: 0.42, green: 0.46, blue: 0.22)
+        case .health: return Color(red: 0.62, green: 0.32, blue: 0.40)
+        case .home: return Color(red: 0.52, green: 0.40, blue: 0.30)
+        case .gift: return Color(red: 0.61, green: 0.32, blue: 0.49)
+        case .car: return Color(red: 0.27, green: 0.45, blue: 0.47)
+        case .travel: return Color(red: 0.27, green: 0.40, blue: 0.60)
+        case .food: return Color(red: 0.60, green: 0.36, blue: 0.25)
+        case .pet: return Color(red: 0.51, green: 0.37, blue: 0.24)
+        case .calendar: return Color(red: 0.46, green: 0.36, blue: 0.58)
+        case .other: return Color(red: 0.35, green: 0.45, blue: 0.39)
+        }
+    }
+    var tile: Color { tint.opacity(0.13) }
+}
+private struct ReminderIconTile: View {
+    let icon: ReminderIcon
+    var size: CGFloat = 38
+    var body: some View {
+        Image(systemName: icon.symbol)
+            .font(.system(size: size * 0.46, weight: .regular))
+            .foregroundStyle(icon.tint)
+            .frame(width: size, height: size)
+            .background(icon.tile, in: RoundedRectangle(cornerRadius: 11))
+            .accessibilityHidden(true)
+    }
+}
 private enum AppearanceTheme: String, CaseIterable, Identifiable {
     case green, blue, pink, lilac, yellow
     var id: String { rawValue }
@@ -323,7 +356,7 @@ struct HomeView: View {
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.9.9").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.0").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -384,13 +417,10 @@ struct HomeView: View {
                 }
             } else if section == .today {
                 let ordered = visible.sorted { todayTime($0, now: now) < todayTime($1, now: now) }
-                VStack(spacing: 0) {
+                VStack(spacing: 10) {
                     ForEach(ordered) { r in
                         todayRow(r, now: now)
-                        if expandedToday == r.id { reminderCard(r, now: now).padding(.vertical, 4) }
-                        if r.id != ordered.last?.id {
-                            Divider().overlay(accent.opacity(0.09)).padding(.leading, 38)
-                        }
+                        if expandedToday == r.id { reminderCard(r, now: now).padding(.leading, 49) }
                     }
                 }
                 if !showSections, dailyDelight, let message = DailyDelight.message(for: store.reminders, now: now) {
@@ -434,45 +464,67 @@ struct HomeView: View {
         let marked = scheduled.flatMap { r.completed[r.key($0)] } ??
             (scheduled == nil ? r.completed.values.filter { c.isDate($0, inSameDayAs: now) }.max() : nil)
         let displayTime = scheduled.map { r.displayDate($0) } ?? marked
-        return HStack(spacing: 0) {
-            Button {
-                if let due {
-                    Task { await store.mark(r.id, due: due, snooze: false) }
-                } else {
-                    expandedToday = expandedToday == r.id ? nil : r.id
+        let icon = r.resolvedIcon
+        let caption = r.repeatCaption
+        return HStack(alignment: .center, spacing: 7) {
+            VStack(spacing: 5) {
+                if let displayTime {
+                    Text(displayTime.formatted(date: .omitted, time: .shortened))
+                        .font(typeface.font(.subheadline, weight: .medium))
+                        .foregroundStyle(accent).monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.7)
                 }
-            } label: {
-                Image(systemName: marked != nil ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 18, weight: .regular))
-                    .foregroundStyle(accent.opacity(marked == nil && due == nil ? 0.55 : 1))
-                    .frame(width: 38, height: 48)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .accessibilityLabel(due != nil ? (r.medication ? "Приняла" : "Готово") : "Подробности: " + r.title)
-            Button {
-                expandedToday = expandedToday == r.id ? nil : r.id
-            } label: {
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(r.title).font(typeface.font(.body))
-                            .foregroundStyle(ink)
-                        if let marked {
-                            Text("Отмечено в " + marked.formatted(date: .omitted, time: .shortened))
-                                .font(typeface.font(.caption)).foregroundStyle(accent)
-                        } else if let due, let snoozed = r.snoozed[r.key(due)], snoozed > now {
-                            Text("Отложено до " + snoozed.formatted(date: .omitted, time: .shortened))
-                                .font(typeface.font(.caption)).foregroundStyle(accent)
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading)
-                    if let displayTime {
-                        Text(displayTime.formatted(date: .omitted, time: .shortened))
-                            .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
-                            .monospacedDigit()
+                Circle().fill(icon.tint.opacity(0.65)).frame(width: 5, height: 5)
+            }.frame(width: 44)
+            HStack(spacing: 0) {
+                Button {
+                    expandedToday = expandedToday == r.id ? nil : r.id
+                } label: {
+                    HStack(alignment: .center, spacing: 8) {
+                        ReminderIconTile(icon: icon, size: 36)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title).font(typeface.font(.body, weight: .regular))
+                                .foregroundStyle(ink)
+                                .strikethrough(marked != nil)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text(caption).font(typeface.font(.caption)).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                            if let marked {
+                                Text("Отмечено в " + marked.formatted(date: .omitted, time: .shortened))
+                                    .font(typeface.font(.caption2)).foregroundStyle(accent)
+                            } else if let due, let snoozed = r.snoozed[r.key(due)], snoozed > now {
+                                Text("Отложено до " + snoozed.formatted(date: .omitted, time: .shortened))
+                                    .font(typeface.font(.caption2)).foregroundStyle(accent)
+                            } else if r.automaticRetry {
+                                Label("До выполнения · \(r.retryMinutes) мин.", systemImage: "bell.badge")
+                                    .font(typeface.font(.caption2)).foregroundStyle(accent)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(.vertical, 10).padding(.leading, 11)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityHint("Открыть подробности и действия")
+                Button {
+                    if let due {
+                        Task { await store.mark(r.id, due: due, snooze: false) }
+                    } else {
+                        expandedToday = expandedToday == r.id ? nil : r.id
                     }
-                }.frame(minHeight: 48)
-                    .contentShape(Rectangle())
-            }.buttonStyle(.plain)
-                .accessibilityHint("Открыть подробности и действия")
+                } label: {
+                    Image(systemName: marked != nil ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(accent.opacity(marked == nil && due == nil ? 0.55 : 1))
+                        .frame(width: 44, height: 48)
+                        .contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                    .accessibilityLabel(due != nil ? (r.medication ? "Приняла" : "Готово") : "Подробности: " + r.title)
+            }
+            .background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 17))
+            .overlay(alignment: .leading) {
+                Capsule().fill(icon.tint.opacity(0.45)).frame(width: 3).padding(.vertical, 12)
+            }
         }
     }
 
@@ -516,7 +568,7 @@ struct HomeView: View {
         let today = r.completed.values.filter { Calendar.current.isDateInToday($0) }.max()
         return VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .top) {
-                Image(systemName: r.medication ? "pill" : "checklist").font(.title3).foregroundStyle(accent).frame(width: 44,height: 44).background(paper, in: RoundedRectangle(cornerRadius: 14))
+                ReminderIconTile(icon: r.resolvedIcon, size: 44)
                 VStack(alignment: .leading, spacing: 5) { Text(r.title).font(typeface.font(.body, weight: .medium)).foregroundStyle(ink); Text(r.summary).font(typeface.font(.subheadline)).foregroundStyle(.secondary); if r.automaticRetry { Label("До выполнения · \(r.retryMinutes) мин.", systemImage: "bell.badge").font(typeface.font(.caption)).foregroundStyle(accent) } }
                 Spacer(); Button { draft = r } label: { Image(systemName: "ellipsis").padding(8).foregroundStyle(accent) }.accessibilityLabel("Редактировать")
             }
@@ -548,6 +600,55 @@ struct HomeView: View {
                 if due == nil && next == nil && !r.completed.isEmpty { Text("Выполнено").font(typeface.font(.caption)).foregroundStyle(accent) }
             }
         }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+private struct ReminderIconPicker: View {
+    @Binding var reminder: Reminder
+    let typeface: InterfaceFont
+    let accent: Color
+    @State private var expanded = false
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            Button {
+                reminder.chosenIcon = nil
+            } label: {
+                HStack {
+                    Text("Автоматически").foregroundStyle(accent)
+                    Spacer()
+                    if reminder.chosenIcon == nil { Image(systemName: "checkmark").foregroundStyle(accent) }
+                }
+            }.buttonStyle(.plain).padding(.vertical, 8)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 4), spacing: 10) {
+                ForEach(ReminderIcon.allCases) { choice in
+                    Button {
+                        reminder.chosenIcon = choice
+                    } label: {
+                        VStack(spacing: 4) {
+                            ReminderIconTile(icon: choice, size: 36)
+                                .overlay {
+                                    if reminder.chosenIcon == choice {
+                                        RoundedRectangle(cornerRadius: 11).strokeBorder(accent, lineWidth: 2)
+                                    }
+                                }
+                            Text(choice.name).font(typeface.font(.caption2))
+                                .foregroundStyle(.primary).lineLimit(2)
+                                .minimumScaleFactor(0.8)
+                        }.frame(maxWidth: .infinity, minHeight: 62)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityLabel(choice.name)
+                        .accessibilityAddTraits(reminder.chosenIcon == choice ? .isSelected : [])
+                }
+            }.padding(.bottom, 6)
+        } label: {
+            HStack(spacing: 9) {
+                Text("Значок")
+                Spacer()
+                ReminderIconTile(icon: reminder.resolvedIcon, size: 29)
+                Text(reminder.chosenIcon == nil ? "Автоматически" : reminder.resolvedIcon.name)
+                    .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 struct ReminderEditor: View {
@@ -613,6 +714,9 @@ struct ReminderEditor: View {
         NavigationStack {
             Form {
                 Section("О чём напомнить?") { TextField("Напиши, о чём тебе напомнить…", text: $reminder.title, axis: .vertical).lineLimit(2...5); Picker("Тип напоминания", selection: $reminder.medication) { Text("Обычное").tag(false); Text("Приём лекарства").tag(true) }; Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0, character: store.character)).font(typeface.font(.footnote)).foregroundStyle(.secondary) } }
+                Section {
+                    ReminderIconPicker(reminder: $reminder, typeface: typeface, accent: accent)
+                }
                 Section {
                     Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
                     if reminder.automaticRetry {
