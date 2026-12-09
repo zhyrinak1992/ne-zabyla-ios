@@ -452,3 +452,17 @@ nextDoseGuard.automaticRetry = true
 check(nextDoseGuard.applyAction(due: dt(27,8), now: dt(28,7,30), snooze: true, snoozeChoice: .hour, calendar: c), "Medication hour snooze accepted before next occurrence")
 let nextDosePlan = Planner.plan([nextDoseGuard], now: dt(28,7,30), calendar: c)
 check(!nextDosePlan.contains { $0.occurrence == dt(27,8) } && nextDosePlan.contains { $0.fire == dt(28,8) }, "Snoozing never delays next scheduled dose")
+
+
+// Grouped notification presentation never changes pending delivery or completion identity.
+let groupingID = UUID()
+let otherGroupingID = UUID()
+let stamps = [
+    DeliveredNoticeStamp(identifier: "first", reminderID: groupingID, occurrence: dt(27,8), deliveredAt: dt(27,8)),
+    DeliveredNoticeStamp(identifier: "second", reminderID: groupingID, occurrence: dt(27,8), deliveredAt: dt(27,8,30)),
+    DeliveredNoticeStamp(identifier: "third", reminderID: groupingID, occurrence: dt(27,8), deliveredAt: dt(27,9)),
+    DeliveredNoticeStamp(identifier: "other-task", reminderID: otherGroupingID, occurrence: dt(27,8), deliveredAt: dt(27,8)),
+    DeliveredNoticeStamp(identifier: "other-occurrence", reminderID: groupingID, occurrence: dt(28,8), deliveredAt: dt(28,8))
+]
+check(NotificationGrouping.olderDuplicates(stamps) == ["first","second"], "Only old delivered retries of same occurrence removed")
+check(NotificationGrouping.olderDuplicates([]).isEmpty, "Empty notification center is unchanged")

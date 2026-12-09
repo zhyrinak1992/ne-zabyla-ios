@@ -144,6 +144,22 @@ import CoreText
         let delivered = await center.deliveredNotifications()
         center.removeDeliveredNotifications(withIdentifiers: delivered.filter { $0.date <= now && $0.request.identifier.hasPrefix(prefix) }.map { $0.request.identifier })
     }
+    // iOS does not wake the app for arbitrary local notifications in the background.
+    // Cleanup is intentionally limited to delivered items when the app can execute.
+    func cleanDeliveredDuplicates(incoming: UNNotification? = nil) async {
+        let delivered = await center.deliveredNotifications()
+        var byID = Dictionary(uniqueKeysWithValues: delivered.map { ($0.request.identifier, $0) })
+        if let incoming { byID[incoming.request.identifier] = incoming }
+        let stamps = byID.values.compactMap { notice -> DeliveredNoticeStamp? in
+            let info = notice.request.content.userInfo
+            guard let raw = info["reminder"] as? String, let id = UUID(uuidString: raw),
+                  let due = info["due"] as? Double else { return nil }
+            return DeliveredNoticeStamp(identifier: notice.request.identifier, reminderID: id,
+                                        occurrence: Date(timeIntervalSince1970: due), deliveredAt: notice.date)
+        }
+        let older = NotificationGrouping.olderDuplicates(stamps).filter { $0 != incoming?.request.identifier }
+        if !older.isEmpty { center.removeDeliveredNotifications(withIdentifiers: older) }
+    }
     func replan() async {
         dirty = true
         if planning { return }
@@ -177,11 +193,12 @@ import CoreText
                     content.subtitle = r.displayDate(n.occurrence).formatted(date: .abbreviated, time: .shortened)
                 }
                 content.categoryIdentifier = r.medication ? "MED" : "TASK"
-                content.threadIdentifier = r.id.uuidString
+                content.threadIdentifier = NotificationGrouping.threadID
                 content.userInfo = ["reminder": r.id.uuidString, "due": n.occurrence.timeIntervalSince1970, "fire": n.fire.timeIntervalSince1970, "tone": tone.rawValue]
                 if let old = byID[n.id], old.content.title == content.title,
                    old.content.body == content.body, old.content.subtitle == content.subtitle,
                    old.content.categoryIdentifier == content.categoryIdentifier,
+                   old.content.threadIdentifier == content.threadIdentifier,
                    old.content.userInfo["fire"] as? Double == n.fire.timeIntervalSince1970,
                    (old.content.userInfo["tone"] as? String ?? "silent") == tone.rawValue,
                    let fire = (old.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate(), abs(fire.timeIntervalSince(n.fire)) < 2 { continue }
@@ -196,6 +213,7 @@ import CoreText
             let reminderRequests = pending.filter { $0.identifier != testID }
             scheduledCount = reminderRequests.count
             lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
+            await cleanDeliveredDuplicates()
         }
     }
 }
@@ -225,7 +243,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         ])
         return true
     }
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound] }
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        await ReminderStore.shared.cleanDeliveredDuplicates(incoming: notification)
+        return notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
+    }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let deferChoice = DeferChoice(rawValue: response.actionIdentifier)
         let snoozeChoice = SnoozeChoice(rawValue: response.actionIdentifier)

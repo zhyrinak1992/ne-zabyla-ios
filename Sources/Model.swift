@@ -427,6 +427,28 @@ struct ThoughtNotebook: Codable, Equatable {
     }
     mutating func remove(_ id: UUID) { notes.removeAll { $0.id == id } }
 }
+// Only delivered retries of the same occurrence are duplicates.
+struct DeliveredNoticeStamp {
+    let identifier: String
+    let reminderID: UUID
+    let occurrence: Date
+    let deliveredAt: Date
+}
+enum NotificationGrouping {
+    static let threadID = "nezabyla.all-reminders"
+    static func olderDuplicates(_ notices: [DeliveredNoticeStamp]) -> [String] {
+        let groups = Dictionary(grouping: notices) {
+            $0.reminderID.uuidString + "|" + String($0.occurrence.timeIntervalSince1970)
+        }
+        return groups.values.flatMap { group in
+            let ordered = group.sorted {
+                if $0.deliveredAt == $1.deliveredAt { return $0.identifier > $1.identifier }
+                return $0.deliveredAt > $1.deliveredAt
+            }
+            return ordered.dropFirst().map(\.identifier)
+        }.sorted()
+    }
+}
 struct PlannedNotice: Equatable {
     var reminderID: UUID; var occurrence: Date; var fire: Date; var index: Int
     var id: String { "\(reminderID.uuidString)|\(Int(occurrence.timeIntervalSince1970.rounded()))|\(Int(fire.timeIntervalSince1970.rounded()))" }
