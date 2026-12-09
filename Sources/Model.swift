@@ -22,11 +22,51 @@ struct ClockTime: Codable, Equatable {
     var label: String { String(format: "%02d:%02d", hour, minute) }
     func date(calendar: Calendar = .current) -> Date { calendar.date(bySettingHour: hour, minute: minute, second: 0, of: Date()) ?? Date() }
 }
-enum DeferChoice: String {
+enum SnoozeChoice: String, CaseIterable {
+    case five = "SNOOZE_5"
+    case ten = "SNOOZE"
+    case fifteen = "SNOOZE_15"
+    case thirty = "SNOOZE_30"
+    case hour = "SNOOZE_60"
+    var minutes: Int {
+        switch self {
+        case .five: return 5
+        case .ten: return 10
+        case .fifteen: return 15
+        case .thirty: return 30
+        case .hour: return 60
+        }
+    }
+    var title: String {
+        switch self {
+        case .five: return "Через 5 минут"
+        case .ten: return "Через 10 минут"
+        case .fifteen: return "Через 15 минут"
+        case .thirty: return "Через 30 минут"
+        case .hour: return "Через 1 час"
+        }
+    }
+    static func choices(medication: Bool) -> [Self] {
+        medication ? [.ten, .five, .fifteen, .thirty, .hour] : [.ten, .thirty, .hour]
+    }
+}
+enum DeferChoice: String, CaseIterable {
+    case evening = "EVENING"
+    var title: String {
+        switch self {
+        case .evening: return "Вечером в 19:00"
+        case .tomorrow: return "Завтра"
+        case .tomorrowMorning: return "Завтра утром"
+        }
+    }
     case tomorrow = "TOMORROW"
     case tomorrowMorning = "TOMORROW_MORNING"
     func date(from now: Date, due: Date, calendar c: Calendar = .current) -> Date? {
         guard let day = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: now)) else { return nil }
+        if self == .evening {
+            if let today = c.date(bySettingHour: 19, minute: 0, second: 0, of: now), today > now { return today }
+            return c.date(bySettingHour: 19, minute: 0, second: 0, of: day)
+        }
         let clock = ClockTime(due, calendar: c)
         return c.date(bySettingHour: self == .tomorrowMorning ? 9 : clock.hour,
                       minute: self == .tomorrowMorning ? 0 : clock.minute, second: 0, of: day)
@@ -238,7 +278,7 @@ struct Reminder: Codable, Identifiable {
         return true
     }
     @discardableResult
-    mutating func applyAction(due: Date, now: Date, snooze: Bool, sourceFire: Date? = nil, calendar c: Calendar = .current) -> Bool {
+    mutating func applyAction(due: Date, now: Date, snooze: Bool, sourceFire: Date? = nil, snoozeChoice: SnoozeChoice = .ten, calendar c: Calendar = .current) -> Bool {
         let k = key(due)
         guard enabled, due <= now, completed[k] == nil,
               occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
@@ -249,7 +289,7 @@ struct Reminder: Codable, Identifiable {
             // A second tap from an old delivered notification must not move
             // an already-snoozed occurrence again. In-app actions are explicit.
             if let sourceFire, let anchor = snoozed[k], sourceFire.addingTimeInterval(1) < anchor { return false }
-            snoozed[k] = now.addingTimeInterval(600)
+            snoozed[k] = now.addingTimeInterval(Double(snoozeChoice.minutes) * 60)
         } else {
             completed[k] = now
             snoozed.removeValue(forKey: k)

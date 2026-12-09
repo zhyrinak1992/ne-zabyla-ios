@@ -356,7 +356,7 @@ struct HomeView: View {
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.0").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.1").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -586,15 +586,29 @@ struct HomeView: View {
                 if let due {
                     if let s = r.snoozed[r.key(due)], s > Date() { Text("Отложено до \(s.formatted(date: .omitted, time: .shortened))").font(typeface.font(.subheadline)).foregroundStyle(accent) }
                     else { Text("Ожидает отметки · \(r.displayDate(due).formatted(date: .abbreviated, time: .shortened))").font(typeface.font(.subheadline)).foregroundStyle(accent) }
-                    HStack { Button { Task { await store.mark(r.id, due: due, snooze: false) } } label: { Text(r.medication ? "Приняла" : "Готово").frame(maxWidth: .infinity).padding(10).background(palette.button, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(palette.buttonText) }; Button { Task { await store.mark(r.id, due: due, snooze: true) } } label: { Text("Через 10 минут").frame(maxWidth: .infinity).padding(10).background(paper, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(accent) } }.font(typeface.font(.subheadline, weight: .medium)).buttonStyle(.plain)
-                    if !r.medication {
-                        Menu {
-                            Button("Завтра") { Task { await store.mark(r.id, due: due, snooze: false, deferChoice: .tomorrow) } }
-                            Button("Завтра утром") { Task { await store.mark(r.id, due: due, snooze: false, deferChoice: .tomorrowMorning) } }
-                        } label: {
-                            Label("Перенести", systemImage: "calendar.badge.clock").font(typeface.font(.subheadline)).foregroundStyle(accent)
+                    HStack(spacing: 8) {
+                        Button { Task { await store.mark(r.id, due: due, snooze: false) } } label: {
+                            Text(r.medication ? "Приняла" : "Готово")
+                                .frame(maxWidth: .infinity).padding(10)
+                                .background(palette.button, in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(palette.buttonText)
                         }
-                    }
+                        Menu {
+                            ForEach(SnoozeChoice.choices(medication: r.medication), id: \.rawValue) { choice in
+                                Button(choice.title) { Task { await store.mark(r.id, due: due, snooze: true, snoozeChoice: choice) } }
+                            }
+                            if !r.medication {
+                                Divider()
+                                ForEach([DeferChoice.evening, .tomorrowMorning, .tomorrow], id: \.rawValue) { choice in
+                                    Button(choice.title) { Task { await store.mark(r.id, due: due, snooze: false, deferChoice: choice) } }
+                                }
+                            }
+                        } label: {
+                            Label("Отложить", systemImage: "clock")
+                                .frame(maxWidth: .infinity).padding(10)
+                                .background(paper, in: RoundedRectangle(cornerRadius: 12)).foregroundStyle(accent)
+                        }
+                    }.font(typeface.font(.subheadline, weight: .medium)).buttonStyle(.plain)
                 }
                 if let next { Text("Следующее: \(next.formatted(date: .abbreviated, time: .shortened))").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                 if due == nil && next == nil && !r.completed.isEmpty { Text("Выполнено").font(typeface.font(.caption)).foregroundStyle(accent) }

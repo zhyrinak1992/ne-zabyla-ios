@@ -414,3 +414,41 @@ iconTask.title = "Позвонить врачу"
 check(iconTask.resolvedIcon == .phone, "Reset to automatic responds to title changes")
 iconTask.iconPreference = "unknown-future-icon"
 check(iconTask.resolvedIcon == .phone, "Unknown stored preference safely falls back")
+
+
+// Extra lock-screen snooze intervals keep the automatic retry interval independent.
+check(SnoozeChoice.choices(medication: true).map { $0.minutes } == [10,5,15,30,60], "Medication notification choices")
+check(SnoozeChoice.choices(medication: false).map { $0.minutes } == [10,30,60], "Task notification choices")
+check(SnoozeChoice(rawValue: "SNOOZE") == .ten, "Old notification action still works")
+for choice in SnoozeChoice.allCases {
+    var task = Reminder()
+    task.start = dt(27,8)
+    task.automaticRetry = true
+    task.retryMinutes = 20
+    let now = dt(27,8,1)
+    let target = now.addingTimeInterval(Double(choice.minutes) * 60)
+    check(task.applyAction(due: task.start, now: now, snooze: true, sourceFire: task.start, snoozeChoice: choice, calendar: c), "Accept selected snooze \(choice.minutes)")
+    let planned = Planner.plan([task], now: now, calendar: c)
+    check(planned.first?.fire == target && planned.contains { $0.fire == target.addingTimeInterval(1200) }, "Resume existing retry interval after selected snooze")
+    check(!task.applyAction(due: task.start, now: now.addingTimeInterval(1), snooze: true, sourceFire: task.start, snoozeChoice: choice, calendar: c), "Reject stale duplicate action")
+    task.automaticRetry = false
+    let quiet = Planner.plan([task], now: now, calendar: c)
+    check(quiet.count == 1 && quiet.first?.fire == target, "Quiet task produces one selected snooze")
+}
+check(DeferChoice.evening.date(from: dt(27,10), due: dt(27,9), calendar: c) == dt(27,19), "Evening uses same-day 19:00")
+check(DeferChoice.evening.date(from: dt(27,20), due: dt(27,9), calendar: c) == dt(28,19), "Past evening rolls to next 19:00")
+var eveningTask = Reminder()
+eveningTask.start = dt(27,9)
+check(eveningTask.deferOccurrence(due: eveningTask.start, now: dt(27,10), choice: .evening, calendar: c) && eveningTask.start == dt(27,19), "One-time task moves to evening")
+var medEvening = Reminder()
+medEvening.medication = true
+medEvening.start = dt(27,8)
+check(!medEvening.deferOccurrence(due: medEvening.start, now: dt(27,10), choice: .evening, calendar: c), "No calendar evening deferral for medication")
+var nextDoseGuard = Reminder()
+nextDoseGuard.medication = true
+nextDoseGuard.rule = .daily
+nextDoseGuard.start = dt(27,8)
+nextDoseGuard.automaticRetry = true
+check(nextDoseGuard.applyAction(due: dt(27,8), now: dt(28,7,30), snooze: true, snoozeChoice: .hour, calendar: c), "Medication hour snooze accepted before next occurrence")
+let nextDosePlan = Planner.plan([nextDoseGuard], now: dt(28,7,30), calendar: c)
+check(!nextDosePlan.contains { $0.occurrence == dt(27,8) } && nextDosePlan.contains { $0.fire == dt(28,8) }, "Snoozing never delays next scheduled dose")
