@@ -508,3 +508,29 @@ legacyCalendarJSON.removeValue(forKey: "hiddenCompletionKeys")
 legacyCalendarJSON.removeValue(forKey: "completedDisplayDates")
 let legacyCalendarData = try! JSONSerialization.data(withJSONObject: legacyCalendarJSON)
 check((try! JSONDecoder().decode(Reminder.self, from: legacyCalendarData)).id == undoTask.id, "Legacy reminders decode")
+
+
+// Deleting a series with history and skipping exactly one recurrence.
+var archiveTask = Reminder()
+archiveTask.start = dt(27,8)
+archiveTask.rule = .daily
+archiveTask.medication = true
+check(archiveTask.applyAction(due: archiveTask.start, now: dt(27,8,1), snooze: false, calendar: c), "Complete before archive")
+archiveTask.archive()
+check(archiveTask.archived && !archiveTask.enabled, "Archive stops series")
+check(Planner.plan([archiveTask], now: dt(27,9), calendar: c).isEmpty, "Archived series sends no notifications")
+check(ReminderSection.completed.matches(archiveTask, now: dt(27,9), calendar: c) && !ReminderSection.all.matches(archiveTask, now: dt(27,9), calendar: c), "Archive only in history")
+check(ReminderCalendar.entries([archiveTask], from: dt(27,0), through: dt(28,23), calendar: c).map { $0.date } == [dt(27,8)], "Archive retains completed calendar history only")
+var skipTask = Reminder()
+skipTask.start = dt(27,8)
+skipTask.rule = .daily
+skipTask.medication = true
+skipTask.automaticRetry = true
+check(skipTask.skipOccurrence(dt(28,8), calendar: c), "Skip a single dose reminder")
+check(skipTask.openOccurrences(at: dt(28,9), calendar: c).isEmpty, "Skipped dose never revives older dose")
+check(!skipTask.applyAction(due: dt(28,8), now: dt(28,9), snooze: false, calendar: c), "Skipped dose rejects stale actions")
+check(!Planner.plan([skipTask], now: dt(28,9), calendar: c).contains { $0.occurrence == dt(28,8) }, "Skipped dose not scheduled")
+check(Planner.plan([skipTask], now: dt(28,9), calendar: c).contains { $0.occurrence == dt(29,8) }, "Next dose remains scheduled")
+check(ReminderCalendar.entries([skipTask], from: dt(28,0), through: dt(29,23), calendar: c).map { $0.date } == [dt(29,8)], "Skipped date absent from calendar")
+let persistedArchive = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(archiveTask))
+check(persistedArchive.archived && persistedArchive.visibleCompletions.count == 1, "Archived state and history persist")

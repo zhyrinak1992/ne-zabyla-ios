@@ -309,6 +309,7 @@ struct HomeView: View {
     @State private var addDate: Date? = nil
     @State private var historyToDelete: HistoryEntry?
     @State private var historyToRestore: HistoryEntry?
+    @State private var archiveToDelete: HistoryEntry?
     @State private var section: ReminderSection = .all
     @State private var showSections = false
     @State private var expandedToday: UUID?
@@ -382,8 +383,14 @@ struct HomeView: View {
         } message: { entry in
             Text(entry.medication ? "Отметка о приёме будет отменена. Это не указание принимать лекарство повторно." : "Дело снова станет активным и получит новое уведомление.")
         }
+        .alert("Удалить всю историю этого напоминания?", isPresented: Binding(get: { archiveToDelete != nil }, set: { if !$0 { archiveToDelete = nil } }), presenting: archiveToDelete) { entry in
+            Button("Удалить всё", role: .destructive) { store.remove(entry.reminderID); archiveToDelete = nil }
+            Button("Отмена", role: .cancel) { archiveToDelete = nil }
+        } message: { entry in
+            Text("Все записи «\(entry.title)» будут удалены безвозвратно.")
+        }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.3").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.4").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -441,6 +448,9 @@ struct HomeView: View {
                                     Button { historyToRestore = entry } label: { Label("Вернуть в активные", systemImage: "arrow.uturn.backward") }
                                 }
                                 Button(role: .destructive) { historyToDelete = entry } label: { Label("Удалить из истории", systemImage: "trash") }
+                                if entry.reminder.archived {
+                                    Button(role: .destructive) { archiveToDelete = entry } label: { Label("Удалить всю историю дела", systemImage: "trash") }
+                                }
                             } label: {
                                 Image(systemName: "ellipsis").foregroundStyle(accent).frame(width: 44, height: 36)
                             }.accessibilityLabel("Действия с выполненным напоминанием")
@@ -764,7 +774,7 @@ private struct ReminderCalendarView: View {
         return HStack(spacing: 8) {
             Text(entry.date.formatted(date: .omitted, time: .shortened)).font(typeface.font(.caption)).foregroundStyle(palette.accent).monospacedDigit().frame(width: 43)
             HStack(spacing: 0) {
-                Button { onEdit(r) } label: {
+                Button { if !r.archived { onEdit(r) } } label: {
                     HStack(spacing: 8) {
                         ReminderIconTile(icon: r.resolvedIcon, size: 36)
                         VStack(alignment: .leading, spacing: 3) {
@@ -868,6 +878,13 @@ struct ReminderEditor: View {
         self.editing = editing
         self.sourceThoughtID = sourceThoughtID
     }
+    private var occurrenceToSkip: Date? {
+        guard let live = store.reminders.first(where: { $0.id == reminder.id }), live.enabled, !live.archived, live.rule != .once else { return nil }
+        let now = Date()
+        if let due = live.openOccurrences(at: now).last { return due }
+        let horizon = Calendar.current.date(byAdding: .day, value: 366, to: now) ?? now
+        return live.displayedOccurrences(from: now, through: horizon).first { live.completed[live.key($0)] == nil }
+    }
     private var customInterval: Bool { reminder.rule == .days || reminder.rule == .weeks || reminder.rule == .months }
     private var intervalLimit: Int { reminder.rule == .months ? 12 : reminder.rule == .weeks ? 52 : 365 }
     private var intervalQuantityLabel: String {
@@ -958,7 +975,16 @@ struct ReminderEditor: View {
                     if reminder.rule == .yearly, Calendar.current.component(.month, from: reminder.start) == 2, Calendar.current.component(.day, from: reminder.start) == 29 { Text("В невисокосные годы напоминание придёт 28 февраля.").font(typeface.font(.caption)).foregroundStyle(.secondary) }
                 }
                 if editing { Section { Toggle("Напоминание включено", isOn: $reminder.enabled); Button("Удалить напоминание", role: .destructive) { confirmDelete = true } } }
-            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { if customInterval, let n = Int(intervalText) { reminder.interval = n }; if let n = Int(retryText), Reminder.retryRange.contains(n) { reminder.retryMinutes = n }; reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; if let sourceThoughtID { if store.convertThought(sourceThoughtID, to: reminder) { dismiss() } else { conversionError = true } } else { store.upsert(reminder); dismiss() } }.disabled(!valid) } }.confirmationDialog("Удалить напоминание?", isPresented: $confirmDelete) { Button("Удалить", role: .destructive) { store.remove(reminder.id); dismiss() } }
+            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : "Новое напоминание").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { if customInterval, let n = Int(intervalText) { reminder.interval = n }; if let n = Int(retryText), Reminder.retryRange.contains(n) { reminder.retryMinutes = n }; reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines); reminder.start = Calendar.current.dateInterval(of: .minute, for: reminder.start)?.start ?? reminder.start; if let sourceThoughtID { if store.convertThought(sourceThoughtID, to: reminder) { dismiss() } else { conversionError = true } } else { store.upsert(reminder); dismiss() } }.disabled(!valid) } }.confirmationDialog("Что удалить?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Текущие и будущие · оставить историю", role: .destructive) { store.archiveReminder(reminder.id); dismiss() }
+                Button("Всё, включая выполненные", role: .destructive) { store.remove(reminder.id); dismiss() }
+                if let due = occurrenceToSkip {
+                    Button("Только " + (store.reminders.first(where: { $0.id == reminder.id })?.displayDate(due) ?? due).formatted(date: .abbreviated, time: .shortened), role: .destructive) { store.skipReminderOccurrence(reminder.id, due: due); dismiss() }
+                }
+                Button("Отмена", role: .cancel) {}
+            } message: {
+                Text("Можно прекратить все будущие оповещения, сохранив выполненные записи, или удалить напоминание вместе с историей. У регулярного дела можно также пропустить одну указанную дату.")
+            }
         }.alert("Не удалось создать напоминание", isPresented: $conversionError) {
             Button("OK", role: .cancel) {}
         } message: {

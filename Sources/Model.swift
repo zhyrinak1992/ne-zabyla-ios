@@ -181,6 +181,24 @@ struct Reminder: Codable, Identifiable {
         retryRange.contains(value) ? value : 10
     }
     var enabled = true
+    var archivedPreference: Bool? = nil
+    var archived: Bool { archivedPreference == true }
+    var skippedOccurrenceKeys: Set<String>? = nil
+    func isSkipped(_ due: Date) -> Bool { (skippedOccurrenceKeys ?? []).contains(key(due)) }
+    mutating func archive() {
+        archivedPreference = true
+        enabled = false
+        snoozed.removeAll()
+    }
+    mutating func skipOccurrence(_ due: Date, calendar c: Calendar = .current) -> Bool {
+        guard !archived, enabled, rule != .once, completed[key(due)] == nil, !isSkipped(due),
+              occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == key(due) }) else { return false }
+        var skipped = skippedOccurrenceKeys ?? []
+        skipped.insert(key(due))
+        skippedOccurrenceKeys = skipped
+        snoozed.removeValue(forKey: key(due))
+        return true
+    }
     var completed: [String:Date] = [:]
     // Hidden history remains completed for scheduling, so deletion cannot revive a task.
     var hiddenCompletionKeys: Set<String>? = nil
@@ -230,7 +248,7 @@ struct Reminder: Codable, Identifiable {
     }
     func key(_ date: Date) -> String { String(Int(date.timeIntervalSince1970.rounded())) }
     func occurrences(from: Date, through: Date, calendar c: Calendar = .current) -> [Date] {
-        guard enabled, through >= from else { return [] }
+        guard enabled, !archived, through >= from else { return [] }
         let a = c.startOfDay(for: start)
         if rule == .once { return start >= from && start <= through ? [start] : [] }
         var d = max(a, c.startOfDay(for: from)); let end = c.startOfDay(for: through)
@@ -281,15 +299,15 @@ struct Reminder: Codable, Identifiable {
         let dates = occurrences(from: min(from, c.startOfDay(for: start)), through: through, calendar: c)
         return dates.filter {
             let display = displayDate($0, calendar: c)
-            return display >= from && display <= through
+            return !isSkipped($0) && display >= from && display <= through
         }.sorted { displayDate($0, calendar: c) < displayDate($1, calendar: c) }
     }
     // Only the most recent medication occurrence can be marked. Older
     // ordinary occurrences remain independently open until completed.
     func openOccurrences(at now: Date, calendar c: Calendar = .current) -> [Date] {
         let dates = occurrences(from: c.startOfDay(for: start), through: now, calendar: c)
-        if medication { return dates.suffix(1).filter { completed[key($0)] == nil } }
-        return dates.filter { completed[key($0)] == nil && displayDate($0, calendar: c) <= now }
+        if medication { return dates.suffix(1).filter { completed[key($0)] == nil && !isSkipped($0) } }
+        return dates.filter { completed[key($0)] == nil && !isSkipped($0) && displayDate($0, calendar: c) <= now }
             .sorted { displayDate($0, calendar: c) < displayDate($1, calendar: c) }
     }
     @discardableResult
@@ -311,7 +329,7 @@ struct Reminder: Codable, Identifiable {
     @discardableResult
     mutating func applyAction(due: Date, now: Date, snooze: Bool, sourceFire: Date? = nil, snoozeChoice: SnoozeChoice = .ten, calendar c: Calendar = .current) -> Bool {
         let k = key(due)
-        guard enabled, due <= now, completed[k] == nil,
+        guard enabled, !archived, !isSkipped(due), due <= now, completed[k] == nil,
               occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
         if medication, openOccurrences(at: now, calendar: c).last.map({ key($0) }) != k { return false }
         if !medication, let sourceFire, let anchor = snoozed[k],
@@ -564,7 +582,7 @@ struct Planner {
             var starts: [PlannedNotice] = []
             for (i, due) in dates.enumerated() {
                 let key = r.key(due)
-                if r.completed[key] != nil { continue }
+                if r.completed[key] != nil || r.isSkipped(due) { continue }
                 let next = i + 1 < dates.count ? dates[i+1] : nil
                 if r.medication, let next, next <= now { continue }
                 let anchor = r.snoozed[key] ?? due
@@ -689,6 +707,7 @@ enum ReminderSection: String, CaseIterable, Identifiable {
     func matches(_ r: Reminder, now: Date, calendar c: Calendar = .current) -> Bool {
         let start = c.startOfDay(for: now)
         let tomorrow = c.date(byAdding: .day, value: 1, to: start) ?? start
+        if r.archived && self != .completed { return false }
         switch self {
         case .all: return true
         case .completed: return !r.visibleCompletions.isEmpty

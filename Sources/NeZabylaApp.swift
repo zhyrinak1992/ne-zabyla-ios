@@ -105,10 +105,41 @@ import CoreText
     }
     func save() { do { UserDefaults.standard.set(try JSONEncoder().encode(reminders), forKey: file) } catch { warning = "Не удалось сохранить данные." } }
     func upsert(_ r: Reminder) { if let i = reminders.firstIndex(where: { $0.id == r.id }) { reminders[i] = r } else { reminders.append(r) }; save(); Task { await authorizeAndPlan() } }
-    func remove(_ id: UUID) { reminders.removeAll { $0.id == id }; save(); Task { await replan() } }
+    func remove(_ id: UUID) {
+        reminders.removeAll { $0.id == id }
+        save()
+        dirty = true
+        Task { await clearNotifications(prefix: id.uuidString + "|"); await replan() }
+    }
+    func archiveReminder(_ id: UUID) {
+        guard let i = reminders.firstIndex(where: { $0.id == id }) else { return }
+        if reminders[i].visibleCompletions.isEmpty {
+            remove(id)
+            return
+        }
+        reminders[i].archive()
+        save()
+        dirty = true
+        Task { await clearNotifications(prefix: id.uuidString + "|"); await replan() }
+    }
+    func skipReminderOccurrence(_ id: UUID, due: Date) {
+        guard let i = reminders.firstIndex(where: { $0.id == id }),
+              reminders[i].skipOccurrence(due) else { return }
+        let prefix = id.uuidString + "|" + reminders[i].key(due) + "|"
+        save()
+        dirty = true
+        Task { await clearNotifications(prefix: prefix); await replan() }
+    }
+    private func clearNotifications(prefix: String) async {
+        let pending = await center.pendingNotificationRequests()
+        center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter { $0.hasPrefix(prefix) })
+        let delivered = await center.deliveredNotifications()
+        center.removeDeliveredNotifications(withIdentifiers: delivered.map { $0.request.identifier }.filter { $0.hasPrefix(prefix) })
+    }
     func setEnabled(_ id: UUID, _ enabled: Bool) { if let i = reminders.firstIndex(where: { $0.id == id }) { reminders[i].enabled = enabled; save(); Task { await authorizeAndPlan() } } }
     func hideHistory(_ id: UUID, key: String) {
         guard let i = reminders.firstIndex(where: { $0.id == id }), reminders[i].hideCompletion(key) else { return }
+        if reminders[i].archived && reminders[i].visibleCompletions.isEmpty { reminders.remove(at: i) }
         save()
     }
     func restoreHistory(_ id: UUID, key: String) async {
