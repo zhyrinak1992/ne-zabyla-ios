@@ -84,3 +84,479 @@ var quietMed = Reminder(); quietMed.start = friday; quietMed.rule = .daily; quie
 check(quietMed.applyAction(due: friday, now: dt(28,7,55), snooze: true, calendar: c), "Manual medication snooze accepted before next occurrence")
 let medPlan = Planner.plan([quietMed], now: dt(28,7,56), calendar: c)
 check(!medPlan.contains { $0.occurrence == friday } && medPlan.contains { $0.fire == dt(28,8) }, "Manual snooze cannot cross next medication occurrence")
+
+var customIntervalTask = Reminder()
+customIntervalTask.start = dt(1,14)
+customIntervalTask.rule = .days
+customIntervalTask.interval = 17
+let customFirst = customIntervalTask.start
+let customSecond = c.date(byAdding: .day, value: 17, to: customFirst)!
+let customThird = c.date(byAdding: .day, value: 34, to: customFirst)!
+check(customIntervalTask.occurrences(from: customFirst, through: customThird, calendar: c) == [customFirst, customSecond, customThird], "Custom 17-day cadence across months")
+check(customIntervalTask.applyAction(due: customFirst, now: customFirst.addingTimeInterval(3600), snooze: false, calendar: c), "Complete custom occurrence late")
+check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(3600), calendar: c).first?.fire == customSecond, "Custom next date remains anchored")
+let customRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(customIntervalTask))
+check(customRestored.rule == .days && customRestored.interval == 17, "Custom interval survives persistence")
+customIntervalTask.interval = 365
+let annualNext = c.date(byAdding: .day, value: 365, to: customFirst)!
+check(Planner.plan([customIntervalTask], now: customFirst.addingTimeInterval(3600), calendar: c).first?.fire == annualNext, "Maximum custom day interval is planned")
+customIntervalTask.rule = .weeks
+customIntervalTask.interval = 2
+check(customIntervalTask.occurrences(from: customFirst, through: c.date(byAdding: .day, value: 14, to: customFirst)!, calendar: c).count == 2, "Existing weekly recurrence unchanged")
+
+var sectionTask = Reminder()
+sectionTask.start = dt(27,8)
+check(ReminderSection.today.matches(sectionTask, now: dt(27,7), calendar: c), "Today contains pending reminder")
+check(ReminderSection.overdue.matches(sectionTask, now: dt(28,9), calendar: c), "Overdue contains yesterday unfinished")
+check(ReminderSection.upcoming.matches(sectionTask, now: dt(26,9), calendar: c), "Upcoming contains future day")
+check(sectionTask.applyAction(due: sectionTask.start, now: dt(28,9), snooze: false, calendar: c), "Complete overdue occurrence")
+check(ReminderSection.completed.matches(sectionTask, now: dt(28,10), calendar: c), "Completed includes history")
+check(!ReminderSection.overdue.matches(sectionTask, now: dt(28,10), calendar: c), "Completed is no longer overdue")
+check(ReminderSection.today.matches(sectionTask, now: dt(28,10), calendar: c), "Today includes completion today")
+sectionTask.enabled = false
+check(ReminderSection.all.matches(sectionTask, now: dt(28,10), calendar: c), "All includes disabled")
+check(NoticeTone.allCases.compactMap(\.filename) == ["air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"], "Exactly six approved custom sounds")
+check(NoticeTone.silent.filename == nil, "Silent default has no sound file")
+
+let toneSuite = "NeZabylaToneTest-" + UUID().uuidString
+let toneDefaults = UserDefaults(suiteName: toneSuite)!
+check(NoticeTone.load(from: toneDefaults) == .silent, "Silent on first installation")
+for tone in NoticeTone.allCases {
+    tone.persist(to: toneDefaults)
+    check(NoticeTone.load(from: UserDefaults(suiteName: toneSuite)!) == tone, "Persist tone " + tone.rawValue)
+}
+toneDefaults.set("bell", forKey: NoticeTone.preferenceKey)
+check(NoticeTone.load(from: toneDefaults) == .silent, "Retired custom sound becomes silent")
+check(toneDefaults.string(forKey: NoticeTone.preferenceKey) == "silent", "Retired choice migration persisted")
+toneDefaults.set("unknown", forKey: NoticeTone.preferenceKey)
+check(NoticeTone.load(from: toneDefaults) == .silent, "Unknown tone falls back to silent")
+toneDefaults.removePersistentDomain(forName: toneSuite)
+
+let characterSuite = "NeZabylaCharacterTest-" + UUID().uuidString
+let characterDefaults = UserDefaults(suiteName: characterSuite)!
+check(ReminderCharacter.load(from: characterDefaults) == .humorous, "Default character preserves humor")
+var phraseTask = Reminder()
+phraseTask.title = "Оплатить сплит 1650 ₽ до 15 декабря"
+for character in ReminderCharacter.allCases {
+    character.persist(to: characterDefaults)
+    check(ReminderCharacter.load(from: characterDefaults) == character, "Character persists " + character.rawValue)
+    phraseTask.vary = false
+    check(phraseTask.body(at: 5, character: character) == phraseTask.title, "Unchanged user text " + character.rawValue)
+    phraseTask.vary = true
+    let bodies = (0..<4).map { phraseTask.body(at: $0, character: character) }
+    check(bodies.allSatisfy { $0.hasPrefix(phraseTask.title + ". ") } && Set(bodies).count == 4, "Varied text retains title, amount and date " + character.rawValue)
+    phraseTask.medication = true
+    phraseTask.title = "Принять таблетку 20 мг"
+    check((0..<8).allSatisfy { phraseTask.body(at: $0, character: character).hasPrefix(phraseTask.title + ". ") }, "Medication text retained " + character.rawValue)
+    phraseTask.vary = false
+    check(phraseTask.body(at: 0, character: character) == phraseTask.title && phraseTask.body(at: 1, character: character).hasSuffix("Уже приняла?"), "Medication repeats still ask " + character.rawValue)
+    phraseTask.medication = false
+    phraseTask.title = "Оплатить сплит 1650 ₽ до 15 декабря"
+}
+characterDefaults.set("unknown", forKey: ReminderCharacter.preferenceKey)
+check(ReminderCharacter.load(from: characterDefaults) == .humorous, "Unknown character falls back to humor")
+characterDefaults.removePersistentDomain(forName: characterSuite)
+var delightA = Reminder()
+delightA.start = dt(27,8)
+var delightB = Reminder()
+delightB.start = dt(27,18)
+let delightNow = dt(27,19)
+check(DailyDelight.message(for: [], now: delightNow, calendar: c) == nil, "No celebration on empty day")
+check(DailyDelight.message(for: [delightA, delightB], now: delightNow, calendar: c) == nil, "No celebration with unfinished tasks")
+check(delightA.applyAction(due: delightA.start, now: dt(27,9), snooze: false, calendar: c), "Complete first daily task")
+check(DailyDelight.message(for: [delightA, delightB], now: dt(27,9), calendar: c) == nil, "Future task prevents early celebration")
+check(delightB.applyAction(due: delightB.start, now: delightNow, snooze: false, calendar: c), "Complete last daily task")
+let delightMessage = DailyDelight.message(for: [delightA, delightB], now: delightNow, calendar: c)
+check(delightMessage != nil, "All today's scheduled tasks completed")
+check(DailyDelight.message(for: [delightA, delightB], now: dt(27,20), calendar: c) == delightMessage, "Daily celebration stable")
+check(DailyDelight.message(for: [delightA, delightB], now: dt(28,9), calendar: c) == nil, "No leftover celebration next day")
+var disabledDelight = Reminder()
+disabledDelight.start = dt(27,10)
+disabledDelight.enabled = false
+check(DailyDelight.message(for: [delightA, disabledDelight], now: delightNow, calendar: c) != nil, "Disabled reminder excluded")
+var nextDayDelight = Reminder()
+nextDayDelight.start = dt(28,8)
+check(DailyDelight.message(for: [delightA, nextDayDelight], now: delightNow, calendar: c) != nil, "Tomorrow does not block today's celebration")
+
+for style in ReminderCharacter.allCases {
+    for medication in [false, true] {
+        var r = Reminder()
+        r.title = medication ? "Принять таблетку 20 мг" : "Оплатить сплит 1650 ₽ до 15 декабря"
+        r.medication = medication
+        r.vary = true
+        let bodies = (0..<ReminderCharacter.variantCount).map { r.body(at: 0, character: style, variant: $0) }
+        check(Set(bodies).count == 400 && bodies.allSatisfy { $0.hasPrefix(r.title + ". ") }, "400 distinct variants preserve source " + style.rawValue + " medication=" + String(medication))
+        if medication {
+            check(bodies.allSatisfy { $0.contains("таблет") || $0.contains("приём") || $0.contains("приёме") }, "Medication confirmations retained")
+        }
+    }
+}
+var rotating = Reminder()
+rotating.title = "Оплатить сплит"
+rotating.vary = true
+rotating.rule = .weeks
+rotating.interval = 2
+rotating.start = dt(27,8)
+let nextSplit = c.date(byAdding: .day, value: 14, to: rotating.start)!
+let thirdSplit = c.date(byAdding: .day, value: 28, to: rotating.start)!
+let one = PlannedNotice(reminderID: rotating.id, occurrence: rotating.start, fire: rotating.start, index: 0)
+let two = PlannedNotice(reminderID: rotating.id, occurrence: nextSplit, fire: nextSplit, index: 0)
+let three = PlannedNotice(reminderID: rotating.id, occurrence: thirdSplit, fire: thirdSplit, index: 0)
+let snoozedNotice = PlannedNotice(reminderID: rotating.id, occurrence: rotating.start, fire: rotating.start.addingTimeInterval(660), index: 1)
+var rotation = PhraseRotation()
+let initialVariants = rotation.prepare([one, two], reminders: [rotating], character: .humorous)
+check(initialVariants[one.id] != initialVariants[two.id], "Biweekly initial notifications differ")
+check(rotation.prepare([two, one], reminders: [rotating], character: .humorous) == initialVariants, "Unchanged reservations survive replanning and order changes")
+let rotationSuite = "NeZabylaRotationTest-" + UUID().uuidString
+let rotationDefaults = UserDefaults(suiteName: rotationSuite)!
+rotation.persist(to: rotationDefaults)
+var restoredRotation = PhraseRotation.load(from: rotationDefaults)
+check(restoredRotation == rotation, "Phrase rotation survives app restart")
+let followup = restoredRotation.prepare([snoozedNotice, two, three], reminders: [rotating], character: .humorous)
+check(followup[two.id] == initialVariants[two.id], "Next regular date keeps its assigned phrase")
+check(followup[snoozedNotice.id] != initialVariants[one.id] && followup[snoozedNotice.id] != followup[two.id], "Snoozing gets a fresh phrase")
+check(Set(followup.values).count == 3 && followup[three.id] != initialVariants[one.id], "Additional recurrence receives fresh phrase")
+var longRotation = PhraseRotation()
+var seenVariants = Set<Int>()
+for day in 0..<400 {
+    let due = c.date(byAdding: .day, value: day * 14, to: rotating.start)!
+    let n = PlannedNotice(reminderID: rotating.id, occurrence: due, fire: due, index: 0)
+    let variant = longRotation.prepare([n], reminders: [rotating], character: .humorous)[n.id]!
+    seenVariants.insert(variant)
+}
+check(seenVariants.count == 400, "400 recurring notifications without variant repetition before wrap")
+let afterWrap = PlannedNotice(reminderID: rotating.id, occurrence: c.date(byAdding: .day, value: 5600, to: rotating.start)!, fire: c.date(byAdding: .day, value: 5600, to: rotating.start)!, index: 0)
+check(longRotation.prepare([afterWrap], reminders: [rotating], character: .humorous)[afterWrap.id] == 0, "Finite bank cycles after exhaustion")
+rotating.vary = false
+check(restoredRotation.prepare([two], reminders: [rotating], character: .humorous).isEmpty, "Disabled variation does not consume new variants")
+check(rotating.body(at: 0, character: .humorous, variant: 23) == rotating.title, "Original text unaffected by variant")
+rotationDefaults.removePersistentDomain(forName: rotationSuite)
+
+var notebook = ThoughtNotebook()
+var idea = Thought()
+idea.text = "  Купить подарок\nУточнить размер  "
+let thoughtTime = dt(27,8)
+check(notebook.upsert(idea, now: thoughtTime), "Save multiline unscheduled thought")
+check(notebook.notes.count == 1 && notebook.notes[0].text == "Купить подарок\nУточнить размер", "Thought preserves lines and trims outer whitespace")
+var blankIdea = Thought()
+blankIdea.text = " \n "
+check(!notebook.upsert(blankIdea) && notebook.notes.count == 1, "Blank thought rejected")
+let beforeDraft = notebook
+let ideaReminder = notebook.notes[0].reminderDraft(now: thoughtTime)
+check(ideaReminder.id == idea.id && ideaReminder.title == notebook.notes[0].text && ideaReminder.rule == .once && ideaReminder.start > thoughtTime, "Conversion draft retains note identity and text")
+check(notebook == beforeDraft, "Opening or cancelling conversion does not consume note")
+check(Planner.plan([], now: thoughtTime, calendar: c).isEmpty, "Unscheduled notes never enter notification queue")
+idea.text = "Купить подарок для мамы"
+check(notebook.upsert(idea, now: dt(27,9)) && notebook.notes.count == 1, "Editing note does not duplicate")
+check(notebook.notes[0].created == thoughtTime && notebook.notes[0].updated == dt(27,9), "Thought creation date preserved")
+var anotherIdea = Thought()
+anotherIdea.text = "Почитать книгу"
+check(notebook.upsert(anotherIdea, now: dt(27,10)) && notebook.ordered.first?.id == anotherIdea.id, "Most recently updated note first")
+let restoredNotebook = try! JSONDecoder().decode(ThoughtNotebook.self, from: JSONEncoder().encode(notebook))
+check(restoredNotebook == notebook, "Notebook survives serialization")
+notebook.remove(idea.id)
+check(notebook.notes.count == 1 && notebook.notes.first?.id == anotherIdea.id, "Removing converted or deleted note preserves other notes")
+
+    
+// A custom retry interval belongs to the reminder, not the current occurrence.
+var customRetry = Reminder()
+customRetry.start = dt(27,8)
+customRetry.rule = .daily
+customRetry.medication = true
+customRetry.automaticRetry = true
+customRetry.retryMinutes = 15
+let customRetryFirst = Planner.plan([customRetry], now: dt(27,7,59), calendar: c)
+check(customRetryFirst.contains { $0.fire == dt(27,8,15) }, "Custom retry 15 minutes")
+check(!customRetryFirst.contains { $0.fire == dt(27,8,10) }, "No fixed ten-minute auto retry")
+check(customRetry.applyAction(due: dt(27,8), now: dt(27,8,16), snooze: false, calendar: c), "Complete after second alert")
+let customRetryTomorrow = Planner.plan([customRetry], now: dt(27,8,16), calendar: c)
+check(!customRetryTomorrow.contains { $0.occurrence == dt(27,8) }, "Completion removes only current occurrence")
+check(customRetryTomorrow.contains { $0.fire == dt(28,8) } && customRetryTomorrow.contains { $0.fire == dt(28,8,15) } && customRetryTomorrow.contains { $0.fire == dt(28,8,30) }, "Tomorrow repeats automatically at same custom interval")
+let restoredRetry = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(customRetry))
+check(restoredRetry.retryMinutes == 15 && restoredRetry.automaticRetry, "Custom retry survives restart")
+var oldRetryJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(customRetry)) as! [String: Any]
+oldRetryJSON.removeValue(forKey: "retryMinutesPreference")
+let oldRetryData = try! JSONSerialization.data(withJSONObject: oldRetryJSON)
+check((try! JSONDecoder().decode(Reminder.self, from: oldRetryData)).retryMinutes == 10, "Legacy reminders keep 10-minute interval")
+var otherRetry = customRetry
+otherRetry.id = UUID()
+otherRetry.retryMinutes = 30
+let independentRetries = Planner.plan([customRetry, otherRetry], now: dt(28,7,59), calendar: c)
+check(independentRetries.contains { $0.reminderID == customRetry.id && $0.fire == dt(28,8,15) } && independentRetries.contains { $0.reminderID == otherRetry.id && $0.fire == dt(28,8,30) } && !independentRetries.contains { $0.reminderID == otherRetry.id && $0.fire == dt(28,8,15) }, "Independent per-reminder intervals")
+customRetry.automaticRetry = false
+check(!Planner.plan([customRetry], now: dt(28,7,59), calendar: c).contains { $0.fire == dt(28,8,15) }, "Disabling auto retry still works")
+check(Reminder.validRetryMinutes(0) == 10 && Reminder.validRetryMinutes(1441) == 10 && Reminder.validRetryMinutes(1) == 1 && Reminder.validRetryMinutes(1440) == 1440, "Retry interval bounds")
+
+    
+// Lock-screen calendar deferrals: never complete the task or move future recurrences.
+var filterTask = Reminder()
+filterTask.start = dt(27,18)
+filterTask.title = "Купить фильтр"
+filterTask.automaticRetry = true
+filterTask.retryMinutes = 15
+let oldFilterDue = filterTask.start
+check(filterTask.deferOccurrence(due: oldFilterDue, now: dt(27,18,1), choice: .tomorrowMorning, sourceFire: oldFilterDue, calendar: c), "One-time task postponed from notification")
+check(filterTask.start == dt(28,9) && filterTask.completed.isEmpty, "Tomorrow morning at 09:00 without completing")
+check(!ReminderSection.today.matches(filterTask, now: dt(27,18,2), calendar: c) && ReminderSection.upcoming.matches(filterTask, now: dt(27,18,2), calendar: c), "Postponed task moves to upcoming")
+let filterPlan = Planner.plan([filterTask], now: dt(27,18,2), calendar: c)
+check(filterPlan.first?.fire == dt(28,9) && filterPlan.contains { $0.fire == dt(28,9,15) }, "No alerts tonight; selected retry resumes tomorrow")
+check(!filterTask.applyAction(due: oldFilterDue, now: dt(27,18,3), snooze: false, sourceFire: oldFilterDue, calendar: c), "Old notification cannot complete moved task")
+let filterRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(filterTask))
+check(filterRestored.start == dt(28,9), "Moved date survives restart")
+check(filterTask.deferOccurrence(due: dt(28,9), now: dt(28,11), choice: .tomorrow, calendar: c) && filterTask.start == dt(29,9), "Tomorrow retains scheduled time and can defer repeatedly")
+var recurringDefer = Reminder()
+recurringDefer.start = dt(27,18)
+recurringDefer.rule = .weeks
+recurringDefer.interval = 1
+recurringDefer.automaticRetry = true
+check(recurringDefer.deferOccurrence(due: dt(27,18), now: dt(27,18,1), choice: .tomorrowMorning, calendar: c), "Recurring ordinary task supports individual deferral")
+check(recurringDefer.start == dt(27,18) && recurringDefer.displayDate(dt(27,18), calendar: c) == dt(28,9), "Recurring schedule preserved")
+check(!ReminderSection.today.matches(recurringDefer, now: dt(27,19), calendar: c) && !ReminderSection.overdue.matches(recurringDefer, now: dt(28,8), calendar: c) && ReminderSection.today.matches(recurringDefer, now: dt(28,8), calendar: c), "Recurring deferral displays in correct day and not overdue")
+let recurringDeferPlan = Planner.plan([recurringDefer], now: dt(27,19), calendar: c)
+check(recurringDeferPlan.first?.fire == dt(28,9) && recurringDeferPlan.contains { $0.fire == dt(27,18).addingTimeInterval(7*86400) }, "Deferred alert and future weekly date both reserved")
+check(!recurringDefer.applyAction(due: dt(27,18), now: dt(27,19), snooze: false, sourceFire: dt(27,18), calendar: c), "Stale action rejected after recurring deferral")
+check(recurringDefer.applyAction(due: dt(27,18), now: dt(28,9,1), snooze: false, sourceFire: dt(28,9), calendar: c), "Deferred occurrence can be completed tomorrow")
+var medicineDefer = Reminder()
+medicineDefer.medication = true
+medicineDefer.start = dt(27,8)
+check(!medicineDefer.deferOccurrence(due: dt(27,8), now: dt(27,8,1), choice: .tomorrowMorning, calendar: c), "Calendar deferral prohibited for medication")
+var quietDefer = Reminder()
+quietDefer.start = dt(27,18)
+check(quietDefer.deferOccurrence(due: dt(27,18), now: dt(27,19), choice: .tomorrow, calendar: c), "Ordinary one-time deferral with auto retry off")
+let quietDeferPlan = Planner.plan([quietDefer], now: dt(27,19), calendar: c)
+check(quietDeferPlan.count == 1 && quietDeferPlan.first?.fire == dt(28,18), "Deferred quiet task gets exactly one notification")
+
+
+// Calendar-year recurrence (not a fixed 365-day interval).
+func annualDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 9) -> Date {
+    c.date(from: DateComponents(year: year, month: month, day: day, hour: hour))!
+}
+var yearlyTask = Reminder()
+yearlyTask.start = annualDate(2027,3,1)
+yearlyTask.rule = .yearly
+yearlyTask.automaticRetry = true
+yearlyTask.retryMinutes = 15
+let yearFirst = yearlyTask.start
+let yearNext = annualDate(2028,3,1)
+check(yearlyTask.occurrences(from: yearFirst, through: annualDate(2029,3,1), calendar: c) == [yearFirst, yearNext, annualDate(2029,3,1)], "Yearly repeats on same calendar date through leap year")
+check(yearlyTask.applyAction(due: yearFirst, now: yearFirst.addingTimeInterval(1800), snooze: false, calendar: c), "Complete annual task late")
+let yearPlan = Planner.plan([yearlyTask], now: yearFirst.addingTimeInterval(1800), calendar: c)
+check(yearPlan.first?.fire == yearNext && yearPlan.contains { $0.fire == yearNext.addingTimeInterval(900) }, "Next year's date and retry interval unchanged after completion")
+let restoredYearly = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(yearlyTask))
+check(restoredYearly.rule == .yearly && restoredYearly.completed == yearlyTask.completed, "Annual rule and history survive persistence")
+var leapYearTask = Reminder()
+leapYearTask.start = annualDate(2028,2,29)
+leapYearTask.rule = .yearly
+check(leapYearTask.occurrences(from: leapYearTask.start, through: annualDate(2032,2,29), calendar: c) == [annualDate(2028,2,29), annualDate(2029,2,28), annualDate(2030,2,28), annualDate(2031,2,28), annualDate(2032,2,29)], "February 29 uses February 28 in non-leap years and returns to February 29")
+check(RepeatRule.allCases.contains(.yearly) && RepeatRule.yearly.label == "Раз в год", "Annual recurrence available in editor")
+
+
+// Multi-month calendar recurrence, including a dedicated six-month option.
+for step in 1...12 {
+    var multiMonth = Reminder()
+    multiMonth.rule = .months
+    multiMonth.interval = step
+    multiMonth.start = annualDate(2027,1,15)
+    let expected = (0...3).map { c.date(byAdding: .month, value: $0 * step, to: multiMonth.start)! }
+    check(multiMonth.occurrences(from: expected[0], through: expected[3], calendar: c) == expected, "Calendar month interval: \(step)")
+}
+var halfYearTask = Reminder()
+halfYearTask.rule = .halfYearly
+halfYearTask.start = annualDate(2027,8,31)
+halfYearTask.automaticRetry = true
+halfYearTask.retryMinutes = 20
+let halfFirst = halfYearTask.start
+let halfSecond = annualDate(2028,2,29)
+let halfThird = annualDate(2028,8,31)
+check(halfYearTask.occurrences(from: halfFirst, through: halfThird, calendar: c) == [halfFirst, halfSecond, halfThird], "Half-year recurrence preserves original day after short month")
+check(halfYearTask.applyAction(due: halfFirst, now: halfFirst.addingTimeInterval(3600), snooze: false, calendar: c), "Complete half-year task late")
+let halfPlan = Planner.plan([halfYearTask], now: halfFirst.addingTimeInterval(3600), calendar: c)
+check(halfPlan.first?.fire == halfSecond && halfPlan.contains { $0.fire == halfSecond.addingTimeInterval(1200) }, "Half-year next occurrence and retries remain anchored")
+let restoredHalfYear = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(halfYearTask))
+check(restoredHalfYear.rule == .halfYearly && restoredHalfYear.completed == halfYearTask.completed, "Half-year rule and history persist")
+var shortMonthTask = Reminder()
+shortMonthTask.rule = .months
+shortMonthTask.interval = 2
+shortMonthTask.start = annualDate(2027,12,31)
+check(shortMonthTask.occurrences(from: shortMonthTask.start, through: annualDate(2028,8,31), calendar: c) == [annualDate(2027,12,31), annualDate(2028,2,29), annualDate(2028,4,30), annualDate(2028,6,30), annualDate(2028,8,31)], "Multi-month end-of-month fallback never drifts")
+let restoredMonths = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(shortMonthTask))
+check(restoredMonths.rule == .months && restoredMonths.interval == 2, "Custom month interval persists")
+check(RepeatRule.halfYearly.label == "Раз в полгода", "Dedicated half-year menu item")
+
+
+// Automatic local icons and optional manual overrides do not affect planning.
+check(ReminderIcon.infer(title: "Проверка РН-карт", medication: false) == .work, "RN cards choose work icon")
+check(ReminderIcon.infer(title: "Купить картридж", medication: false) == .shopping, "Shopping icon")
+check(ReminderIcon.infer(title: "Позвонить врачу", medication: false) == .phone, "Call intent wins over doctor")
+check(ReminderIcon.infer(title: "Купить таблетки", medication: false) == .shopping, "Purchase intent wins over medicine")
+check(ReminderIcon.infer(title: "Любое название", medication: true) == .medicine, "Medication type wins")
+check(ReminderIcon.infer(title: "Оплатить кредит", medication: false) == .money, "Finance icon")
+check(ReminderIcon.infer(title: "Сделать что-нибудь", medication: false) == .other, "Unknown title falls back")
+var iconTask = Reminder()
+iconTask.title = "Купить картридж"
+iconTask.start = dt(27,9)
+iconTask.rule = .months
+iconTask.interval = 3
+check(iconTask.repeatCaption == "Каждые 3 мес." && iconTask.resolvedIcon == .shopping, "Real schedule caption and auto icon")
+let planBeforeIcon = Planner.plan([iconTask], now: dt(27,8), calendar: c).map { $0.id }
+iconTask.chosenIcon = .work
+check(iconTask.resolvedIcon == .work, "Manual override wins")
+let restoredIcon = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(iconTask))
+check(restoredIcon.chosenIcon == .work && restoredIcon.resolvedIcon == .work, "Manual choice persists")
+check(Planner.plan([iconTask], now: dt(27,8), calendar: c).map { $0.id } == planBeforeIcon, "Icon changes do not affect notifications")
+var oldIconJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(iconTask)) as! [String: Any]
+oldIconJSON.removeValue(forKey: "iconPreference")
+let oldIconData = try! JSONSerialization.data(withJSONObject: oldIconJSON)
+let oldIconTask = try! JSONDecoder().decode(Reminder.self, from: oldIconData)
+check(oldIconTask.chosenIcon == nil && oldIconTask.resolvedIcon == .shopping && oldIconTask.id == iconTask.id, "Old data remains readable and auto-classified")
+iconTask.chosenIcon = nil
+iconTask.title = "Позвонить врачу"
+check(iconTask.resolvedIcon == .phone, "Reset to automatic responds to title changes")
+iconTask.iconPreference = "unknown-future-icon"
+check(iconTask.resolvedIcon == .phone, "Unknown stored preference safely falls back")
+
+
+// Extra lock-screen snooze intervals keep the automatic retry interval independent.
+check(SnoozeChoice.choices(medication: true).map { $0.minutes } == [10,5,15,30,60], "Medication notification choices")
+check(SnoozeChoice.choices(medication: false).map { $0.minutes } == [10,30,60], "Task notification choices")
+check(SnoozeChoice(rawValue: "SNOOZE") == .ten, "Old notification action still works")
+for choice in SnoozeChoice.allCases {
+    var task = Reminder()
+    task.start = dt(27,8)
+    task.automaticRetry = true
+    task.retryMinutes = 20
+    let now = dt(27,8,1)
+    let target = now.addingTimeInterval(Double(choice.minutes) * 60)
+    check(task.applyAction(due: task.start, now: now, snooze: true, sourceFire: task.start, snoozeChoice: choice, calendar: c), "Accept selected snooze \(choice.minutes)")
+    let planned = Planner.plan([task], now: now, calendar: c)
+    check(planned.first?.fire == target && planned.contains { $0.fire == target.addingTimeInterval(1200) }, "Resume existing retry interval after selected snooze")
+    check(!task.applyAction(due: task.start, now: now.addingTimeInterval(1), snooze: true, sourceFire: task.start, snoozeChoice: choice, calendar: c), "Reject stale duplicate action")
+    task.automaticRetry = false
+    let quiet = Planner.plan([task], now: now, calendar: c)
+    check(quiet.count == 1 && quiet.first?.fire == target, "Quiet task produces one selected snooze")
+}
+check(DeferChoice.evening.date(from: dt(27,10), due: dt(27,9), calendar: c) == dt(27,19), "Evening uses same-day 19:00")
+check(DeferChoice.evening.date(from: dt(27,20), due: dt(27,9), calendar: c) == dt(28,19), "Past evening rolls to next 19:00")
+var eveningTask = Reminder()
+eveningTask.start = dt(27,9)
+check(eveningTask.deferOccurrence(due: eveningTask.start, now: dt(27,10), choice: .evening, calendar: c) && eveningTask.start == dt(27,19), "One-time task moves to evening")
+var medEvening = Reminder()
+medEvening.medication = true
+medEvening.start = dt(27,8)
+check(!medEvening.deferOccurrence(due: medEvening.start, now: dt(27,10), choice: .evening, calendar: c), "No calendar evening deferral for medication")
+var nextDoseGuard = Reminder()
+nextDoseGuard.medication = true
+nextDoseGuard.rule = .daily
+nextDoseGuard.start = dt(27,8)
+nextDoseGuard.automaticRetry = true
+check(nextDoseGuard.applyAction(due: dt(27,8), now: dt(28,7,30), snooze: true, snoozeChoice: .hour, calendar: c), "Medication hour snooze accepted before next occurrence")
+let nextDosePlan = Planner.plan([nextDoseGuard], now: dt(28,7,30), calendar: c)
+check(!nextDosePlan.contains { $0.occurrence == dt(27,8) } && nextDosePlan.contains { $0.fire == dt(28,8) }, "Snoozing never delays next scheduled dose")
+
+
+// Grouped notification presentation never changes pending delivery or completion identity.
+let groupingID = UUID()
+let otherGroupingID = UUID()
+let stamps = [
+    DeliveredNoticeStamp(identifier: "first", reminderID: groupingID, occurrence: dt(27,8), deliveredAt: dt(27,8)),
+    DeliveredNoticeStamp(identifier: "second", reminderID: groupingID, occurrence: dt(27,8), deliveredAt: dt(27,8,30)),
+    DeliveredNoticeStamp(identifier: "third", reminderID: groupingID, occurrence: dt(27,8), deliveredAt: dt(27,9)),
+    DeliveredNoticeStamp(identifier: "other-task", reminderID: otherGroupingID, occurrence: dt(27,8), deliveredAt: dt(27,8)),
+    DeliveredNoticeStamp(identifier: "other-occurrence", reminderID: groupingID, occurrence: dt(28,8), deliveredAt: dt(28,8))
+]
+check(NotificationGrouping.olderDuplicates(stamps) == ["first","second"], "Only old delivered retries of same occurrence removed")
+check(NotificationGrouping.olderDuplicates([]).isEmpty, "Empty notification center is unchanged")
+
+
+// Calendar, visible history deletion and explicit undo.
+var historyTask = Reminder()
+historyTask.start = dt(27,8)
+historyTask.rule = .daily
+let historyKey = historyTask.key(historyTask.start)
+check(historyTask.applyAction(due: historyTask.start, now: dt(27,8,2), snooze: false, calendar: c), "Complete history task")
+check(historyTask.hideCompletion(historyKey), "Hide completed history")
+check(historyTask.visibleCompletions.isEmpty && historyTask.completed[historyKey] != nil, "History deletion retains completion tombstone")
+check(!ReminderSection.completed.matches(historyTask, now: dt(27,9), calendar: c), "Hidden history removed from completed section")
+check(!Planner.plan([historyTask], now: dt(27,9), calendar: c).contains { $0.occurrence == dt(27,8) }, "Deleted history never revives")
+check(Planner.plan([historyTask], now: dt(27,9), calendar: c).contains { $0.fire == dt(28,8) }, "Following date unaffected")
+check(ReminderCalendar.entries([historyTask], from: dt(27,0), through: dt(28,23), calendar: c).map { $0.date } == [dt(28,8)], "Calendar hides removed history, shows future occurrence")
+var undoTask = Reminder()
+undoTask.start = dt(27,8)
+undoTask.rule = .daily
+let undoKey = undoTask.key(undoTask.start)
+check(undoTask.applyAction(due: undoTask.start, now: dt(27,8,1), snooze: false, calendar: c), "Complete before undo")
+check(undoTask.restoreCompletion(undoKey, now: dt(27,8,2), calendar: c), "Undo mistaken completion")
+check(undoTask.completed.isEmpty && undoTask.openOccurrences(at: dt(27,8,2), calendar: c) == [dt(27,8)], "Undo restores active occurrence")
+check(Planner.plan([undoTask], now: dt(27,8,2), calendar: c).contains { $0.fire == dt(27,8,2).addingTimeInterval(5) }, "Undo schedules new alert even without retries")
+var calendarMoved = Reminder()
+calendarMoved.start = dt(27,18)
+calendarMoved.rule = .weeks
+check(calendarMoved.deferOccurrence(due: calendarMoved.start, now: dt(27,18,1), choice: .tomorrowMorning, calendar: c), "Move calendar occurrence")
+check(ReminderCalendar.entries([calendarMoved], from: dt(27,0), through: dt(28,23), calendar: c).map { $0.date } == [dt(28,9)], "Calendar follows deferral")
+check(calendarMoved.applyAction(due: calendarMoved.start, now: dt(28,9,1), snooze: false, calendar: c), "Complete moved occurrence")
+check(ReminderCalendar.entries([calendarMoved], from: dt(27,0), through: dt(28,23), calendar: c).first?.date == dt(28,9), "Completed moved event remains on actual scheduled day")
+var medUndo = Reminder()
+medUndo.medication = true
+medUndo.rule = .daily
+medUndo.start = dt(27,8)
+check(medUndo.applyAction(due: medUndo.start, now: dt(27,8,1), snooze: false, calendar: c), "Medication marked")
+check(!medUndo.canRestoreCompletion(medUndo.key(medUndo.start), now: dt(28,9), calendar: c), "Old medication completion cannot reactivate previous dose")
+let historyRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(historyTask))
+check(historyRestored.visibleCompletions.isEmpty && historyRestored.completed == historyTask.completed, "Hidden history persists")
+var legacyCalendarJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(undoTask)) as! [String: Any]
+legacyCalendarJSON.removeValue(forKey: "hiddenCompletionKeys")
+legacyCalendarJSON.removeValue(forKey: "completedDisplayDates")
+let legacyCalendarData = try! JSONSerialization.data(withJSONObject: legacyCalendarJSON)
+check((try! JSONDecoder().decode(Reminder.self, from: legacyCalendarData)).id == undoTask.id, "Legacy reminders decode")
+
+
+// Deleting a series with history and skipping exactly one recurrence.
+var archiveTask = Reminder()
+archiveTask.start = dt(27,8)
+archiveTask.rule = .daily
+archiveTask.medication = true
+check(archiveTask.applyAction(due: archiveTask.start, now: dt(27,8,1), snooze: false, calendar: c), "Complete before archive")
+archiveTask.archive()
+check(archiveTask.archived && !archiveTask.enabled, "Archive stops series")
+check(Planner.plan([archiveTask], now: dt(27,9), calendar: c).isEmpty, "Archived series sends no notifications")
+check(ReminderSection.completed.matches(archiveTask, now: dt(27,9), calendar: c) && !ReminderSection.all.matches(archiveTask, now: dt(27,9), calendar: c), "Archive only in history")
+check(ReminderCalendar.entries([archiveTask], from: dt(27,0), through: dt(28,23), calendar: c).map { $0.date } == [dt(27,8)], "Archive retains completed calendar history only")
+var skipTask = Reminder()
+skipTask.start = dt(27,8)
+skipTask.rule = .daily
+skipTask.medication = true
+skipTask.automaticRetry = true
+check(skipTask.skipOccurrence(dt(28,8), calendar: c), "Skip a single dose reminder")
+check(skipTask.openOccurrences(at: dt(28,9), calendar: c).isEmpty, "Skipped dose never revives older dose")
+check(!skipTask.applyAction(due: dt(28,8), now: dt(28,9), snooze: false, calendar: c), "Skipped dose rejects stale actions")
+check(!Planner.plan([skipTask], now: dt(28,9), calendar: c).contains { $0.occurrence == dt(28,8) }, "Skipped dose not scheduled")
+check(Planner.plan([skipTask], now: dt(28,9), calendar: c).contains { $0.occurrence == dt(29,8) }, "Next dose remains scheduled")
+check(ReminderCalendar.entries([skipTask], from: dt(28,0), through: dt(29,23), calendar: c).map { $0.date } == [dt(29,8)], "Skipped date absent from calendar")
+let persistedArchive = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(archiveTask))
+check(persistedArchive.archived && persistedArchive.visibleCompletions.count == 1, "Archived state and history persist")
+
+
+// Native mirror target selection is opt-in and does not change local planning.
+var nativeTask = Reminder()
+nativeTask.start = dt(27,8)
+nativeTask.rule = .daily
+check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c) == nil, "Native mirror defaults off")
+let localPlanBeforeNative = Planner.plan([nativeTask], now: dt(27,7), calendar: c)
+nativeTask.nativeMirror = true
+check(Planner.plan([nativeTask], now: dt(27,7), calendar: c) == localPlanBeforeNative, "Unavailable mirror falls back to one local alert")
+nativeTask.automaticRetry = true
+check(!nativeTask.automaticRetry, "Screen mode disables automatic retry")
+let coveredNativeKey = nativeTask.id.uuidString + "|" + nativeTask.key(dt(27,8))
+let coveredNativePlan = Planner.plan([nativeTask], now: dt(27,7), calendar: c, nativeCovered: [coveredNativeKey])
+check(!coveredNativePlan.contains { $0.occurrence == dt(27,8) }, "Confirmed native reminder has no duplicate local alerts")
+check(coveredNativePlan.contains { $0.occurrence == dt(28,8) && $0.fire == dt(28,8) }, "Future occurrence has single local fallback")
+check(Planner.plan([nativeTask], now: dt(27,7), calendar: c).filter { $0.occurrence == dt(27,8) }.count == 1, "Missing native copy gets one alert only")
+nativeTask.nativeMirror = false
+check(nativeTask.automaticRetry, "Ordinary mode restores saved retry preference")
+nativeTask.nativeMirror = true
+check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c)?.due == dt(27,8), "Mirror selects next occurrence")
+check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(27,8), "Mirror retains open occurrence")
+check(nativeTask.applyAction(due: dt(27,8), now: dt(27,9), snooze: false, calendar: c), "Complete mirrored occurrence")
+check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(28,8), "Mirror advances after completion")
+nativeTask.archive()
+check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c) == nil, "Archive stops native mirror")
