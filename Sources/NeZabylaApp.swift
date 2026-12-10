@@ -2,12 +2,129 @@ import SwiftUI
 import UserNotifications
 import UIKit
 import CoreText
+import EventKit
 
 @MainActor final class ReminderStore: ObservableObject {
     static let shared = ReminderStore()
     @Published private(set) var reminders: [Reminder] = []
     @Published private(set) var notebook = ThoughtNotebook()
     private var notebookReadable = true
+    private var remindersReadable = true
+    private let nativeStore = EKEventStore()
+    private let nativeMapKey = "nativeReminders.mirrors.v1"
+    private struct NativeLink: Codable {
+        let itemID: String
+        let due: Date
+        let fire: Date
+    }
+    @Published private(set) var nativeStatus = "Не подключено"
+    private var nativeAuthorized: Bool {
+        if #available(iOS 17.0, *) {
+            return EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
+        }
+        return EKEventStore.authorizationStatus(for: .reminder) == .authorized
+    }
+    func requestNativeAccess() async {
+        do {
+            let granted: Bool
+            if nativeAuthorized { granted = true }
+            else if #available(iOS 17.0, *) { granted = try await nativeStore.requestFullAccessToReminders() }
+            else { granted = try await nativeStore.requestAccess(to: .reminder) }
+            nativeStatus = granted ? "Доступ разрешён" : "Нет доступа. Разреши «Напоминания» в настройках iPhone."
+            if granted { await replan() }
+        } catch { nativeStatus = "Не удалось подключить: " + error.localizedDescription }
+    }
+    private func nativeMarker(_ id: UUID, due: Date) -> URL? {
+        URL(string: "nezabyla-mirror://occurrence/" + id.uuidString + "/" + String(Int(due.timeIntervalSince1970.rounded())))
+    }
+    // Only items created and tagged by this app can be edited/deleted.
+    // No fetching, modification or deletion of unrelated personal reminders.
+    private func syncNativeReminders() async {
+        guard remindersReadable else { return }
+        var links: [String:NativeLink] = [:]
+        if let data = UserDefaults.standard.data(forKey: nativeMapKey) {
+            guard let decoded = try? JSONDecoder().decode([String:NativeLink].self, from: data) else {
+                nativeStatus = "Не удалось прочитать связи. Системные записи не изменены."
+                return
+            }
+            links = decoded
+        }
+        guard !links.isEmpty || reminders.contains(where: { $0.nativeMirror && $0.enabled && !$0.archived }) else { return }
+        guard nativeAuthorized else {
+            nativeStatus = "Нет доступа к системным напоминаниям."
+            return
+        }
+        func persistLinks() {
+            if let data = try? JSONEncoder().encode(links) { UserDefaults.standard.set(data, forKey: nativeMapKey) }
+        }
+        let now = Date()
+        var completedPrefixes: [String] = []
+        do {
+            // Read native completion before choosing the next occurrence. Never
+            // reopen or mark a stale medication dose or a future occurrence.
+            for (raw, link) in Array(links) {
+                guard let id = UUID(uuidString: raw),
+                      let item = nativeStore.calendarItem(withIdentifier: link.itemID) as? EKReminder,
+                      item.url == nativeMarker(id, due: link.due), item.isCompleted,
+                      let i = reminders.firstIndex(where: { $0.id == id }),
+                      reminders[i].nativeMirror,
+                      reminders[i].applyAction(due: link.due, now: now, snooze: false) else { continue }
+                if let completedAt = item.completionDate, completedAt >= link.due, completedAt <= now {
+                    reminders[i].completed[reminders[i].key(link.due)] = completedAt
+                }
+                completedPrefixes.append(raw + "|" + reminders[i].key(link.due) + "|")
+                save()
+            }
+            let desired = Dictionary(uniqueKeysWithValues: reminders.compactMap { reminder -> (String, NativeReminderTarget)? in
+                NativeReminderTarget.select(reminder, now: now).map { (reminder.id.uuidString, $0) }
+            })
+            // Remove obsolete owned mirrors after a local completion, edit,
+            // skip, archive or disabling. Completed Apple items are also removed:
+            // authoritative history remains in this app.
+            for (raw, link) in Array(links) {
+                guard let id = UUID(uuidString: raw) else { continue }
+                let item = nativeStore.calendarItem(withIdentifier: link.itemID) as? EKReminder
+                let owned = item?.url == nativeMarker(id, due: link.due)
+                if let item, owned, desired[raw]?.due == link.due, !item.isCompleted { continue }
+                if let item, owned { try nativeStore.remove(item, commit: true) }
+                links.removeValue(forKey: raw)
+                persistLinks()
+            }
+            for reminder in reminders {
+                let raw = reminder.id.uuidString
+                guard let target = desired[raw], let marker = nativeMarker(reminder.id, due: target.due) else { continue }
+                let previous = links[raw]
+                let existing = previous.flatMap { nativeStore.calendarItem(withIdentifier: $0.itemID) as? EKReminder }
+                let item: EKReminder
+                if let existing, existing.url == marker { item = existing }
+                else {
+                    guard let list = nativeStore.defaultCalendarForNewReminders(), list.allowsContentModifications else {
+                        nativeStatus = "Нет доступного списка в «Напоминаниях»."
+                        break
+                    }
+                    item = EKReminder(eventStore: nativeStore)
+                    item.calendar = list
+                    item.url = marker
+                }
+                // Do not reset an unchanged overdue alarm at every foreground sync.
+                if existing == nil || item.title != reminder.title || previous?.fire != target.fire {
+                    item.title = reminder.title
+                    let fire = target.fire > now ? target.fire : now.addingTimeInterval(10)
+                    var components = Calendar.current.dateComponents([.year,.month,.day,.hour,.minute,.second], from: fire)
+                    components.calendar = Calendar.current
+                    components.timeZone = Calendar.current.timeZone
+                    item.startDateComponents = components
+                    item.dueDateComponents = components
+                    item.alarms = [EKAlarm(absoluteDate: fire)]
+                    try nativeStore.save(item, commit: true)
+                    links[raw] = NativeLink(itemID: item.calendarItemIdentifier, due: target.due, fire: target.fire)
+                    persistLinks()
+                }
+            }
+            nativeStatus = "Системные копии: \(links.count)"
+        } catch { nativeStatus = "Ошибка системных напоминаний: " + error.localizedDescription }
+        for prefix in completedPrefixes { await clearNotifications(prefix: prefix) }
+    }
     @Published var warning: String? = nil
     @Published private(set) var tone: NoticeTone = .selected
     @Published private(set) var character: ReminderCharacter = .selected
@@ -59,7 +176,7 @@ import CoreText
     private init() {
         if let data = UserDefaults.standard.data(forKey: file) {
             do { reminders = try JSONDecoder().decode([Reminder].self, from: data) }
-            catch { warning = "Не удалось прочитать сохранённые напоминания." }
+            catch { remindersReadable = false; warning = "Не удалось прочитать сохранённые напоминания." }
         }
         if let data = UserDefaults.standard.data(forKey: ThoughtNotebook.preferenceKey) {
             do { notebook = try JSONDecoder().decode(ThoughtNotebook.self, from: data) }
@@ -209,6 +326,8 @@ import CoreText
         defer { planning = false }
         while dirty {
             dirty = false
+            await syncNativeReminders()
+            if dirty { continue }
             let snapshot = reminders
             let tone = self.tone
             let character = self.character

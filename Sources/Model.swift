@@ -161,6 +161,12 @@ struct Reminder: Codable, Identifiable {
     var weekdays = [2,3,4,5,6]
     var customTimes: [Int:ClockTime] = [:]
     var medication = false
+    // Opt-in native Reminders experiment; absent means disabled on older installs.
+    var nativeMirrorPreference: Bool? = nil
+    var nativeMirror: Bool {
+        get { nativeMirrorPreference == true }
+        set { nativeMirrorPreference = newValue }
+    }
     var vary = false
     // Optional on disk for backward compatibility: missing in older versions
     // means the previously universal retry behavior. New tasks default to off.
@@ -745,5 +751,19 @@ enum ReminderCalendar {
             return dates.filter { !(r.hiddenCompletionKeys ?? []).contains(r.key($0)) }
                 .map { CalendarReminderEntry(reminder: r, due: $0, date: r.displayDate($0, calendar: c)) }
         }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+    }
+}
+
+
+struct NativeReminderTarget: Equatable {
+    let due: Date
+    let fire: Date
+    static func select(_ reminder: Reminder, now: Date, calendar c: Calendar = .current) -> Self? {
+        guard reminder.nativeMirror, reminder.enabled, !reminder.archived else { return nil }
+        let horizon = c.date(byAdding: .day, value: 366, to: now) ?? now
+        let upcoming = reminder.displayedOccurrences(from: now, through: horizon, calendar: c)
+            .first { reminder.completed[reminder.key($0)] == nil }
+        guard let due = reminder.openOccurrences(at: now, calendar: c).last ?? upcoming else { return nil }
+        return Self(due: due, fire: reminder.snoozed[reminder.key(due)] ?? reminder.displayDate(due, calendar: c))
     }
 }

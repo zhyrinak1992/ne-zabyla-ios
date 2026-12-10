@@ -534,3 +534,19 @@ check(Planner.plan([skipTask], now: dt(28,9), calendar: c).contains { $0.occurre
 check(ReminderCalendar.entries([skipTask], from: dt(28,0), through: dt(29,23), calendar: c).map { $0.date } == [dt(29,8)], "Skipped date absent from calendar")
 let persistedArchive = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(archiveTask))
 check(persistedArchive.archived && persistedArchive.visibleCompletions.count == 1, "Archived state and history persist")
+
+
+// Native mirror target selection is opt-in and does not change local planning.
+var nativeTask = Reminder()
+nativeTask.start = dt(27,8)
+nativeTask.rule = .daily
+check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c) == nil, "Native mirror defaults off")
+let localPlanBeforeNative = Planner.plan([nativeTask], now: dt(27,7), calendar: c)
+nativeTask.nativeMirror = true
+check(Planner.plan([nativeTask], now: dt(27,7), calendar: c) == localPlanBeforeNative, "Native mirror preserves local notifications")
+check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c)?.due == dt(27,8), "Mirror selects next occurrence")
+check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(27,8), "Mirror retains open occurrence")
+check(nativeTask.applyAction(due: dt(27,8), now: dt(27,9), snooze: false, calendar: c), "Complete mirrored occurrence")
+check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(28,8), "Mirror advances after completion")
+nativeTask.archive()
+check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c) == nil, "Archive stops native mirror")
