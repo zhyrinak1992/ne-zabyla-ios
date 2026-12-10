@@ -543,7 +543,17 @@ nativeTask.rule = .daily
 check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c) == nil, "Native mirror defaults off")
 let localPlanBeforeNative = Planner.plan([nativeTask], now: dt(27,7), calendar: c)
 nativeTask.nativeMirror = true
-check(Planner.plan([nativeTask], now: dt(27,7), calendar: c) == localPlanBeforeNative, "Native mirror preserves local notifications")
+check(Planner.plan([nativeTask], now: dt(27,7), calendar: c) == localPlanBeforeNative, "Unavailable mirror falls back to one local alert")
+nativeTask.automaticRetry = true
+check(!nativeTask.automaticRetry, "Screen mode disables automatic retry")
+let coveredNativeKey = nativeTask.id.uuidString + "|" + nativeTask.key(dt(27,8))
+let coveredNativePlan = Planner.plan([nativeTask], now: dt(27,7), calendar: c, nativeCovered: [coveredNativeKey])
+check(!coveredNativePlan.contains { $0.occurrence == dt(27,8) }, "Confirmed native reminder has no duplicate local alerts")
+check(coveredNativePlan.contains { $0.occurrence == dt(28,8) && $0.fire == dt(28,8) }, "Future occurrence has single local fallback")
+check(Planner.plan([nativeTask], now: dt(27,7), calendar: c).filter { $0.occurrence == dt(27,8) }.count == 1, "Missing native copy gets one alert only")
+nativeTask.nativeMirror = false
+check(nativeTask.automaticRetry, "Ordinary mode restores saved retry preference")
+nativeTask.nativeMirror = true
 check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c)?.due == dt(27,8), "Mirror selects next occurrence")
 check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(27,8), "Mirror retains open occurrence")
 check(nativeTask.applyAction(due: dt(27,8), now: dt(27,9), snooze: false, calendar: c), "Complete mirrored occurrence")

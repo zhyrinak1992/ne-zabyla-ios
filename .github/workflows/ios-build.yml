@@ -113,8 +113,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.5"
-              assert info["CFBundleVersion"] == "34"
+              assert info["CFBundleShortVersionString"] == "0.10.6"
+              assert info["CFBundleVersion"] == "35"
               assert info.get("NSRemindersFullAccessUsageDescription")
               assert info.get("NSRemindersUsageDescription")
               import io, wave, hashlib

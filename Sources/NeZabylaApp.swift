@@ -12,6 +12,7 @@ import EventKit
     private var remindersReadable = true
     private let nativeStore = EKEventStore()
     private let nativeMapKey = "nativeReminders.mirrors.v1"
+    private var nativeCoveredOccurrences = Set<String>()
     private struct NativeLink: Codable {
         let itemID: String
         let due: Date
@@ -40,6 +41,7 @@ import EventKit
     // Only items created and tagged by this app can be edited/deleted.
     // No fetching, modification or deletion of unrelated personal reminders.
     private func syncNativeReminders() async {
+        nativeCoveredOccurrences.removeAll()
         guard remindersReadable else { return }
         var links: [String:NativeLink] = [:]
         if let data = UserDefaults.standard.data(forKey: nativeMapKey) {
@@ -109,13 +111,13 @@ import EventKit
                 // Do not reset an unchanged overdue alarm at every foreground sync.
                 if existing == nil || item.title != reminder.title || previous?.fire != target.fire {
                     item.title = reminder.title
-                    let fire = target.fire > now ? target.fire : now.addingTimeInterval(10)
+                    let fire = target.fire
                     var components = Calendar.current.dateComponents([.year,.month,.day,.hour,.minute,.second], from: fire)
                     components.calendar = Calendar.current
                     components.timeZone = Calendar.current.timeZone
                     item.startDateComponents = components
                     item.dueDateComponents = components
-                    item.alarms = [EKAlarm(absoluteDate: fire)]
+                    item.alarms = fire > now ? [EKAlarm(absoluteDate: fire)] : nil
                     try nativeStore.save(item, commit: true)
                     links[raw] = NativeLink(itemID: item.calendarItemIdentifier, due: target.due, fire: target.fire)
                     persistLinks()
@@ -123,6 +125,17 @@ import EventKit
             }
             nativeStatus = "Системные копии: \(links.count)"
         } catch { nativeStatus = "Ошибка системных напоминаний: " + error.localizedDescription }
+        // Exclude only the exact occurrence confirmed in EventKit. Later
+        // occurrences retain one independent local alert if the app stays closed.
+        for (raw, link) in links {
+            guard let id = UUID(uuidString: raw),
+                  let reminder = reminders.first(where: { $0.id == id }),
+                  let target = NativeReminderTarget.select(reminder, now: now),
+                  target.due == link.due, target.fire == link.fire,
+                  let item = nativeStore.calendarItem(withIdentifier: link.itemID) as? EKReminder,
+                  item.url == nativeMarker(id, due: link.due), !item.isCompleted else { continue }
+            nativeCoveredOccurrences.insert(raw + "|" + reminder.key(link.due))
+        }
         for prefix in completedPrefixes { await clearNotifications(prefix: prefix) }
     }
     @Published var warning: String? = nil
@@ -331,7 +344,7 @@ import EventKit
             let snapshot = reminders
             let tone = self.tone
             let character = self.character
-            let plan = Planner.plan(snapshot, now: Date())
+            let plan = Planner.plan(snapshot, now: Date(), nativeCovered: nativeCoveredOccurrences)
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
             let previousRotation = phraseRotation

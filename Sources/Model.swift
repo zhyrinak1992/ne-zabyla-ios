@@ -172,7 +172,7 @@ struct Reminder: Codable, Identifiable {
     // means the previously universal retry behavior. New tasks default to off.
     var automaticRetryPreference: Bool? = false
     var automaticRetry: Bool {
-        get { automaticRetryPreference ?? true }
+        get { !nativeMirror && (automaticRetryPreference ?? true) }
         set { automaticRetryPreference = newValue }
     }
     // Optional persisted field: existing reminders keep their original 10-minute interval.
@@ -572,7 +572,7 @@ struct PhraseRotation: Codable, Equatable {
 }
 struct Planner {
     // Finite offline batch; allocate across tasks before spending slots on retries.
-    static func plan(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current, limit: Int = 60) -> [PlannedNotice] {
+    static func plan(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current, limit: Int = 60, nativeCovered: Set<String> = []) -> [PlannedNotice] {
         let capacity = min(60, max(0, limit))
         guard capacity > 0 else { return [] }
         let future = c.date(byAdding: .day, value: 366, to: now) ?? now
@@ -588,7 +588,7 @@ struct Planner {
             var starts: [PlannedNotice] = []
             for (i, due) in dates.enumerated() {
                 let key = r.key(due)
-                if r.completed[key] != nil || r.isSkipped(due) { continue }
+                if r.completed[key] != nil || r.isSkipped(due) || (r.nativeMirror && nativeCovered.contains(r.id.uuidString + "|" + key)) { continue }
                 let next = i + 1 < dates.count ? dates[i+1] : nil
                 if r.medication, let next, next <= now { continue }
                 let anchor = r.snoozed[key] ?? due
