@@ -304,6 +304,11 @@ struct HomeView: View {
     @State private var showAdd = false
     @State private var showSettings = false
     @State private var showNotebook = false
+    @State private var showCalendar = false
+    @State private var calendarDay = Calendar.current.startOfDay(for: Date())
+    @State private var addDate: Date? = nil
+    @State private var historyToDelete: HistoryEntry?
+    @State private var historyToRestore: HistoryEntry?
     @State private var section: ReminderSection = .all
     @State private var showSections = false
     @State private var expandedToday: UUID?
@@ -313,6 +318,8 @@ struct HomeView: View {
             Group {
                 if showNotebook {
                     NotebookView()
+                } else if showCalendar {
+                    ReminderCalendarView(selectedDay: $calendarDay, onEdit: { draft = $0 }, onRestore: { historyToRestore = $0 })
                 } else {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
@@ -328,7 +335,7 @@ struct HomeView: View {
             }.safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
                     if !showSections && !showNotebook {
-                        Button { showAdd = true } label: {
+                        Button { addDate = showCalendar ? calendarDay : nil; showAdd = true } label: {
                             Label("Добавить", systemImage: "plus").font(typeface.font(.body, weight: .medium))
                                 .frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(palette.buttonText)
                                 .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
@@ -336,16 +343,24 @@ struct HomeView: View {
                     }
                     Divider().overlay(accent.opacity(0.10))
                     HStack(spacing: 4) {
-                        navigationItem("Сегодня", symbol: "house", selected: !showSections && !showNotebook) {
+                        navigationItem("Сегодня", symbol: "house", selected: !showSections && !showNotebook && !showCalendar) {
                             showNotebook = false
                             showSections = false
+                            showCalendar = false
+                        }
+                        navigationItem("Календарь", symbol: "calendar", selected: showCalendar) {
+                            showNotebook = false
+                            showSections = false
+                            showCalendar = true
                         }
                         navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections && !showNotebook) {
                             showNotebook = false
+                            showCalendar = false
                             showSections = true
                         }
                         navigationItem("Мысли", symbol: "note.text", selected: showNotebook) {
                             showSections = false
+                            showCalendar = false
                             showNotebook = true
                         }.accessibilityLabel("Выгрузить из головы")
                         navigationItem("Настройки", symbol: "gearshape", selected: false) { showSettings = true }
@@ -354,9 +369,21 @@ struct HomeView: View {
                     .background(paper.opacity(0.94))
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.font(typeface.font(.body)).preferredColorScheme(.light)
-        .sheet(isPresented: $showAdd) { ReminderEditor(reminder: Reminder()) }
+        .sheet(isPresented: $showAdd) { ReminderEditor(reminder: newReminder()) }
+        .alert("Удалить запись из выполненных?", isPresented: Binding(get: { historyToDelete != nil }, set: { if !$0 { historyToDelete = nil } }), presenting: historyToDelete) { entry in
+            Button("Удалить", role: .destructive) { store.hideHistory(entry.reminderID, key: entry.key); historyToDelete = nil }
+            Button("Отмена", role: .cancel) { historyToDelete = nil }
+        } message: { _ in
+            Text("Запись исчезнет из истории и календаря. Следующие напоминания не изменятся, удалённое дело не возобновится.")
+        }
+        .alert("Вернуть напоминание?", isPresented: Binding(get: { historyToRestore != nil }, set: { if !$0 { historyToRestore = nil } }), presenting: historyToRestore) { entry in
+            Button("Вернуть") { Task { await store.restoreHistory(entry.reminderID, key: entry.key) }; historyToRestore = nil }
+            Button("Отмена", role: .cancel) { historyToRestore = nil }
+        } message: { entry in
+            Text(entry.medication ? "Отметка о приёме будет отменена. Это не указание принимать лекарство повторно." : "Дело снова станет активным и получит новое уведомление.")
+        }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.2").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.3").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -368,17 +395,18 @@ struct HomeView: View {
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
-    private struct HistoryEntry: Identifiable {
-        let id: String
-        let title: String
-        let mark: Date
-        let due: Date?
+    private func newReminder() -> Reminder {
+        var r = Reminder()
+        if let day = addDate {
+            let c = Calendar.current
+            r.start = c.isDateInToday(day) ? Date().addingTimeInterval(3600) : (c.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day)
+            if !c.isDate(r.start, inSameDayAs: day) { r.start = c.date(bySettingHour: 23, minute: 59, second: 0, of: day) ?? day }
+        }
+        return r
     }
     private func history(_ reminders: [Reminder]) -> [HistoryEntry] {
         reminders.flatMap { r in
-            r.completed.map { key, mark in
-                HistoryEntry(id: r.id.uuidString + "|" + key, title: r.title, mark: mark, due: Double(key).map { Date(timeIntervalSince1970: $0) })
-            }
+            r.visibleCompletions.map { key, mark in HistoryEntry(reminder: r, key: key, mark: mark) }
         }.sorted { $0.mark > $1.mark }
     }
     private func dashboard(now: Date) -> some View {
@@ -391,7 +419,7 @@ struct HomeView: View {
             if showSections {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(ReminderSection.allCases.filter { $0 != .all }) { kind in
-                        sectionTile(kind, count: kind == .completed ? (groups[kind] ?? []).reduce(0) { $0 + $1.completed.count } : (groups[kind] ?? []).count)
+                        sectionTile(kind, count: kind == .completed ? (groups[kind] ?? []).reduce(0) { $0 + $1.visibleCompletions.count } : (groups[kind] ?? []).count)
                     }
                 }
                 sectionTile(.all, count: (groups[.all] ?? []).count)
@@ -404,8 +432,19 @@ struct HomeView: View {
             } else if section == .completed {
                 ForEach(history(visible)) { entry in
                     VStack(alignment: .leading, spacing: 8) {
-                        Label(entry.title, systemImage: "checkmark.circle.fill")
-                            .font(typeface.font(.body, weight: .medium)).foregroundStyle(ink)
+                        HStack {
+                            Label(entry.title, systemImage: "checkmark.circle.fill")
+                                .font(typeface.font(.body, weight: .medium)).foregroundStyle(ink)
+                            Spacer()
+                            Menu {
+                                if entry.canRestore {
+                                    Button { historyToRestore = entry } label: { Label("Вернуть в активные", systemImage: "arrow.uturn.backward") }
+                                }
+                                Button(role: .destructive) { historyToDelete = entry } label: { Label("Удалить из истории", systemImage: "trash") }
+                            } label: {
+                                Image(systemName: "ellipsis").foregroundStyle(accent).frame(width: 44, height: 36)
+                            }.accessibilityLabel("Действия с выполненным напоминанием")
+                        }
                         Text("Отмечено: " + entry.mark.formatted(date: .abbreviated, time: .shortened))
                             .font(typeface.font(.subheadline)).foregroundStyle(accent)
                         if let due = entry.due {
@@ -507,7 +546,9 @@ struct HomeView: View {
                 }.buttonStyle(.plain)
                     .accessibilityHint("Открыть подробности и действия")
                 Button {
-                    if let due {
+                    if let scheduled, let marked, r.canRestoreCompletion(r.key(scheduled), now: now) {
+                        historyToRestore = HistoryEntry(reminder: r, key: r.key(scheduled), mark: marked)
+                    } else if let due {
                         Task { await store.mark(r.id, due: due, snooze: false) }
                     } else {
                         expandedToday = expandedToday == r.id ? nil : r.id
@@ -519,7 +560,7 @@ struct HomeView: View {
                         .frame(width: 44, height: 48)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                    .accessibilityLabel(due != nil ? (r.medication ? "Приняла" : "Готово") : "Подробности: " + r.title)
+                    .accessibilityLabel(marked != nil ? "Вернуть напоминание" : due != nil ? (r.medication ? "Приняла" : "Готово") : "Подробности: " + r.title)
             }
             .background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 17))
             .overlay(alignment: .leading) {
@@ -614,6 +655,139 @@ struct HomeView: View {
                 if due == nil && next == nil && !r.completed.isEmpty { Text("Выполнено").font(typeface.font(.caption)).foregroundStyle(accent) }
             }
         }.padding(16).background(.white, in: RoundedRectangle(cornerRadius: 22))
+    }
+}
+private struct HistoryEntry: Identifiable {
+    let reminder: Reminder
+    let key: String
+    let mark: Date
+    var id: String { reminder.id.uuidString + "|" + key }
+    var reminderID: UUID { reminder.id }
+    var title: String { reminder.title }
+    var medication: Bool { reminder.medication }
+    var due: Date? { Double(key).map { Date(timeIntervalSince1970: $0) } }
+    var canRestore: Bool { reminder.canRestoreCompletion(key, now: Date()) }
+}
+
+private struct ReminderCalendarView: View {
+    @EnvironmentObject private var store: ReminderStore
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @Binding var selectedDay: Date
+    let onEdit: (Reminder) -> Void
+    let onRestore: (HistoryEntry) -> Void
+    private var calendar: Calendar { var c = Calendar.current; c.firstWeekday = 2; return c }
+    private var palette: Palette { theme.palette }
+    private var month: Date { calendar.dateInterval(of: .month, for: selectedDay)?.start ?? selectedDay }
+    private var entriesByDay: [Date:[CalendarReminderEntry]] {
+        guard let end = calendar.date(byAdding: .month, value: 1, to: month) else { return [:] }
+        let entries = ReminderCalendar.entries(store.reminders, from: month, through: end.addingTimeInterval(-1), calendar: calendar)
+        return Dictionary(grouping: entries) { calendar.startOfDay(for: $0.date) }
+    }
+    private func shift(_ amount: Int) {
+        if let date = calendar.date(byAdding: .month, value: amount, to: month) {
+            withAnimation(.easeInOut(duration: 0.18)) { selectedDay = date }
+        }
+    }
+    var body: some View {
+        let grouped = entriesByDay
+        let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 31
+        let leading = (calendar.component(.weekday, from: month) + 5) % 7
+        let dates = (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: month) }
+        let entries = grouped[calendar.startOfDay(for: selectedDay)] ?? []
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Text("Календарь").font(typeface.font(.title3)).foregroundStyle(palette.ink)
+                    Spacer()
+                    Button("Сегодня") { selectedDay = calendar.startOfDay(for: Date()) }
+                        .font(typeface.font(.subheadline)).foregroundStyle(palette.accent)
+                }
+                VStack(spacing: 10) {
+                    HStack {
+                        Button { shift(-1) } label: { Image(systemName: "chevron.left").frame(width: 44, height: 44) }.accessibilityLabel("Предыдущий месяц")
+                        Spacer()
+                        Text(month.formatted(.dateTime.month(.wide).year())).font(typeface.font(.title3)).foregroundStyle(palette.ink)
+                        Spacer()
+                        Button { shift(1) } label: { Image(systemName: "chevron.right").frame(width: 44, height: 44) }.accessibilityLabel("Следующий месяц")
+                    }.buttonStyle(.plain).foregroundStyle(palette.accent)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 5) {
+                        ForEach(["Пн","Вт","Ср","Чт","Пт","Сб","Вс"], id: \.self) { Text($0).font(typeface.font(.caption)).foregroundStyle(.secondary) }
+                        ForEach(0..<leading, id: \.self) { _ in Color.clear.frame(height: 52) }
+                        ForEach(dates, id: \.self) { date in
+                            dayCell(date, entries: grouped[date] ?? [])
+                        }
+                    }
+                    Text("Лепестки — дела дня. Цвет совпадает со значком дела.").font(typeface.font(.caption2)).foregroundStyle(.secondary)
+                }.padding(9).background(.white.opacity(0.65), in: RoundedRectangle(cornerRadius: 20))
+                Text(selectedDay.formatted(.dateTime.day().month(.wide).year())).font(typeface.font(.title3)).foregroundStyle(palette.ink)
+                if entries.isEmpty {
+                    Text("На этот день ничего не запланировано.").font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                }
+                ForEach(entries) { entry in calendarRow(entry) }
+            }.padding(.horizontal, 22).padding(.vertical, 16)
+        }
+    }
+    private func dayCell(_ date: Date, entries: [CalendarReminderEntry]) -> some View {
+        let selected = calendar.isDate(date, inSameDayAs: selectedDay)
+        let isToday = calendar.isDateInToday(date)
+        let shown = Array(entries.prefix(3))
+        return Button {
+            withAnimation(.easeInOut(duration: 0.15)) { selectedDay = date }
+        } label: {
+            VStack(spacing: 4) {
+                Text(String(calendar.component(.day, from: date)))
+                    .font(typeface.font(.body, weight: selected || isToday ? .medium : .regular))
+                    .foregroundStyle(palette.ink)
+                HStack(spacing: 1) {
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
+                        Ellipse()
+                            .fill(entry.reminder.resolvedIcon.tint.opacity(entry.completed ? 0.30 : 0.76))
+                            .frame(width: 5, height: 10)
+                            .rotationEffect(.degrees(shown.count == 1 ? -25 : Double(index - 1) * 30))
+                    }
+                    if entries.count > 3 {
+                        Text("+\(entries.count - 3)").font(.system(size: 8)).foregroundStyle(palette.accent).lineLimit(1).minimumScaleFactor(0.6)
+                    }
+                }.frame(height: 13).scaleEffect(selected ? 1.08 : 1)
+            }.frame(maxWidth: .infinity, minHeight: 52)
+                .background(selected ? palette.shape : Color.clear, in: RoundedRectangle(cornerRadius: 13))
+                .overlay { if isToday { RoundedRectangle(cornerRadius: 13).strokeBorder(palette.accent.opacity(0.45), lineWidth: 1) } }
+        }.buttonStyle(.plain)
+            .accessibilityLabel(date.formatted(date: .complete, time: .omitted) + ", дел: \(entries.count)")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+    private func calendarRow(_ entry: CalendarReminderEntry) -> some View {
+        let r = entry.reminder
+        let eligible = r.openOccurrences(at: Date()).contains(entry.due)
+        let canRestore = r.canRestoreCompletion(r.key(entry.due), now: Date())
+        return HStack(spacing: 8) {
+            Text(entry.date.formatted(date: .omitted, time: .shortened)).font(typeface.font(.caption)).foregroundStyle(palette.accent).monospacedDigit().frame(width: 43)
+            HStack(spacing: 0) {
+                Button { onEdit(r) } label: {
+                    HStack(spacing: 8) {
+                        ReminderIconTile(icon: r.resolvedIcon, size: 36)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title).font(typeface.font(.body)).foregroundStyle(palette.ink).strikethrough(entry.completed)
+                            Text(entry.completed ? "Выполнено" : !r.enabled ? "Отключено" : entry.date < Date() ? "Нет отметки" : r.repeatCaption)
+                                .font(typeface.font(.caption)).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }.padding(10).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                Button {
+                    if entry.completed, canRestore, let mark = r.completed[r.key(entry.due)] {
+                        onRestore(HistoryEntry(reminder: r, key: r.key(entry.due), mark: mark))
+                    } else if eligible {
+                        Task { await store.mark(r.id, due: entry.due, snooze: false) }
+                    }
+                } label: {
+                    Image(systemName: entry.completed ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 20)).foregroundStyle(palette.accent.opacity(eligible || entry.completed ? 1 : 0.4))
+                        .frame(width: 44, height: 44)
+                }.buttonStyle(.plain).disabled(!eligible && !canRestore)
+                    .accessibilityLabel(entry.completed ? "Вернуть напоминание" : r.medication ? "Приняла" : "Готово")
+            }.background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 17))
+        }
     }
 }
 private struct ReminderIconPicker: View {

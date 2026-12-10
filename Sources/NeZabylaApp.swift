@@ -107,6 +107,17 @@ import CoreText
     func upsert(_ r: Reminder) { if let i = reminders.firstIndex(where: { $0.id == r.id }) { reminders[i] = r } else { reminders.append(r) }; save(); Task { await authorizeAndPlan() } }
     func remove(_ id: UUID) { reminders.removeAll { $0.id == id }; save(); Task { await replan() } }
     func setEnabled(_ id: UUID, _ enabled: Bool) { if let i = reminders.firstIndex(where: { $0.id == id }) { reminders[i].enabled = enabled; save(); Task { await authorizeAndPlan() } } }
+    func hideHistory(_ id: UUID, key: String) {
+        guard let i = reminders.firstIndex(where: { $0.id == id }), reminders[i].hideCompletion(key) else { return }
+        save()
+    }
+    func restoreHistory(_ id: UUID, key: String) async {
+        guard let i = reminders.firstIndex(where: { $0.id == id }),
+              reminders[i].restoreCompletion(key, now: Date()) else { return }
+        save()
+        dirty = true
+        await replan()
+    }
     func authorizeAndPlan() async {
         let settings = await center.notificationSettings()
         if settings.authorizationStatus == .notDetermined || (tone != .silent && settings.soundSetting == .notSupported && settings.authorizationStatus != .denied) {

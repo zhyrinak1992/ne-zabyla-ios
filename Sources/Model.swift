@@ -182,6 +182,36 @@ struct Reminder: Codable, Identifiable {
     }
     var enabled = true
     var completed: [String:Date] = [:]
+    // Hidden history remains completed for scheduling, so deletion cannot revive a task.
+    var hiddenCompletionKeys: Set<String>? = nil
+    var completedDisplayDates: [String:Date]? = nil
+    var visibleCompletions: [String:Date] {
+        completed.filter { !(hiddenCompletionKeys ?? []).contains($0.key) }
+    }
+    mutating func hideCompletion(_ k: String) -> Bool {
+        guard visibleCompletions[k] != nil else { return false }
+        var hidden = hiddenCompletionKeys ?? []
+        hidden.insert(k)
+        hiddenCompletionKeys = hidden
+        return true
+    }
+    func canRestoreCompletion(_ k: String, now: Date, calendar c: Calendar = .current) -> Bool {
+        guard enabled, visibleCompletions[k] != nil, let seconds = Double(k) else { return false }
+        let due = Date(timeIntervalSince1970: seconds)
+        guard due <= now, occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
+        if medication {
+            return occurrences(from: c.startOfDay(for: start), through: now, calendar: c).last.map { key($0) } == k
+        }
+        return true
+    }
+    mutating func restoreCompletion(_ k: String, now: Date, calendar c: Calendar = .current) -> Bool {
+        guard canRestoreCompletion(k, now: now, calendar: c) else { return false }
+        completed.removeValue(forKey: k)
+        completedDisplayDates?.removeValue(forKey: k)
+        // Explicit restoration asks for a fresh alert even if automatic retries are disabled.
+        snoozed[k] = now.addingTimeInterval(5)
+        return true
+    }
     var snoozed: [String:Date] = [:]
     static let dayOrder = [2,3,4,5,6,7,1]
     static let names = [1:"вс",2:"пн",3:"вт",4:"ср",5:"чт",6:"пт",7:"сб"]
@@ -243,6 +273,7 @@ struct Reminder: Codable, Identifiable {
     // Cross-day postponement changes the displayed due date without moving
     // the underlying recurrence or its completion identity.
     func displayDate(_ due: Date, calendar c: Calendar = .current) -> Date {
+        if let saved = completedDisplayDates?[key(due)], completed[key(due)] != nil { return saved }
         guard !medication, let anchor = snoozed[key(due)], !c.isDate(anchor, inSameDayAs: due) else { return due }
         return anchor
     }
@@ -291,6 +322,12 @@ struct Reminder: Codable, Identifiable {
             if let sourceFire, let anchor = snoozed[k], sourceFire.addingTimeInterval(1) < anchor { return false }
             snoozed[k] = now.addingTimeInterval(Double(snoozeChoice.minutes) * 60)
         } else {
+            let displayed = displayDate(due, calendar: c)
+            if displayed != due {
+                var dates = completedDisplayDates ?? [:]
+                dates[k] = displayed
+                completedDisplayDates = dates
+            }
             completed[k] = now
             snoozed.removeValue(forKey: k)
         }
@@ -654,7 +691,7 @@ enum ReminderSection: String, CaseIterable, Identifiable {
         let tomorrow = c.date(byAdding: .day, value: 1, to: start) ?? start
         switch self {
         case .all: return true
-        case .completed: return !r.completed.isEmpty
+        case .completed: return !r.visibleCompletions.isEmpty
         case .today:
             return !r.displayedOccurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).isEmpty ||
                 r.completed.values.contains { c.isDate($0, inSameDayAs: now) }
@@ -663,5 +700,31 @@ enum ReminderSection: String, CaseIterable, Identifiable {
             let end = c.date(byAdding: .day, value: 366, to: now) ?? now
             return r.displayedOccurrences(from: tomorrow, through: end, calendar: c).contains { r.completed[r.key($0)] == nil }
         }
+    }
+}
+
+
+// Calendar entries retain original occurrence identity, with separate effective dates.
+struct CalendarReminderEntry: Identifiable {
+    let reminder: Reminder
+    let due: Date
+    let date: Date
+    var id: String { reminder.id.uuidString + "|" + reminder.key(due) }
+    var completed: Bool { reminder.completed[reminder.key(due)] != nil }
+}
+enum ReminderCalendar {
+    static func entries(_ reminders: [Reminder], from: Date, through: Date, calendar c: Calendar = .current) -> [CalendarReminderEntry] {
+        reminders.flatMap { r -> [CalendarReminderEntry] in
+            var dates = r.displayedOccurrences(from: from, through: through, calendar: c)
+            let keys = Set(dates.map { r.key($0) })
+            for k in r.visibleCompletions.keys where !keys.contains(k) {
+                guard let seconds = Double(k) else { continue }
+                let due = Date(timeIntervalSince1970: seconds)
+                let display = r.displayDate(due, calendar: c)
+                if display >= from && display <= through { dates.append(due) }
+            }
+            return dates.filter { !(r.hiddenCompletionKeys ?? []).contains(r.key($0)) }
+                .map { CalendarReminderEntry(reminder: r, due: $0, date: r.displayDate($0, calendar: c)) }
+        }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
     }
 }

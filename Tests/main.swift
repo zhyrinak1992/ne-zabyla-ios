@@ -466,3 +466,45 @@ let stamps = [
 ]
 check(NotificationGrouping.olderDuplicates(stamps) == ["first","second"], "Only old delivered retries of same occurrence removed")
 check(NotificationGrouping.olderDuplicates([]).isEmpty, "Empty notification center is unchanged")
+
+
+// Calendar, visible history deletion and explicit undo.
+var historyTask = Reminder()
+historyTask.start = dt(27,8)
+historyTask.rule = .daily
+let historyKey = historyTask.key(historyTask.start)
+check(historyTask.applyAction(due: historyTask.start, now: dt(27,8,2), snooze: false, calendar: c), "Complete history task")
+check(historyTask.hideCompletion(historyKey), "Hide completed history")
+check(historyTask.visibleCompletions.isEmpty && historyTask.completed[historyKey] != nil, "History deletion retains completion tombstone")
+check(!ReminderSection.completed.matches(historyTask, now: dt(27,9), calendar: c), "Hidden history removed from completed section")
+check(!Planner.plan([historyTask], now: dt(27,9), calendar: c).contains { $0.occurrence == dt(27,8) }, "Deleted history never revives")
+check(Planner.plan([historyTask], now: dt(27,9), calendar: c).contains { $0.fire == dt(28,8) }, "Following date unaffected")
+check(ReminderCalendar.entries([historyTask], from: dt(27,0), through: dt(28,23), calendar: c).map { $0.date } == [dt(28,8)], "Calendar hides removed history, shows future occurrence")
+var undoTask = Reminder()
+undoTask.start = dt(27,8)
+undoTask.rule = .daily
+let undoKey = undoTask.key(undoTask.start)
+check(undoTask.applyAction(due: undoTask.start, now: dt(27,8,1), snooze: false, calendar: c), "Complete before undo")
+check(undoTask.restoreCompletion(undoKey, now: dt(27,8,2), calendar: c), "Undo mistaken completion")
+check(undoTask.completed.isEmpty && undoTask.openOccurrences(at: dt(27,8,2), calendar: c) == [dt(27,8)], "Undo restores active occurrence")
+check(Planner.plan([undoTask], now: dt(27,8,2), calendar: c).contains { $0.fire == dt(27,8,2).addingTimeInterval(5) }, "Undo schedules new alert even without retries")
+var calendarMoved = Reminder()
+calendarMoved.start = dt(27,18)
+calendarMoved.rule = .weeks
+check(calendarMoved.deferOccurrence(due: calendarMoved.start, now: dt(27,18,1), choice: .tomorrowMorning, calendar: c), "Move calendar occurrence")
+check(ReminderCalendar.entries([calendarMoved], from: dt(27,0), through: dt(28,23), calendar: c).map { $0.date } == [dt(28,9)], "Calendar follows deferral")
+check(calendarMoved.applyAction(due: calendarMoved.start, now: dt(28,9,1), snooze: false, calendar: c), "Complete moved occurrence")
+check(ReminderCalendar.entries([calendarMoved], from: dt(27,0), through: dt(28,23), calendar: c).first?.date == dt(28,9), "Completed moved event remains on actual scheduled day")
+var medUndo = Reminder()
+medUndo.medication = true
+medUndo.rule = .daily
+medUndo.start = dt(27,8)
+check(medUndo.applyAction(due: medUndo.start, now: dt(27,8,1), snooze: false, calendar: c), "Medication marked")
+check(!medUndo.canRestoreCompletion(medUndo.key(medUndo.start), now: dt(28,9), calendar: c), "Old medication completion cannot reactivate previous dose")
+let historyRestored = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(historyTask))
+check(historyRestored.visibleCompletions.isEmpty && historyRestored.completed == historyTask.completed, "Hidden history persists")
+var legacyCalendarJSON = try! JSONSerialization.jsonObject(with: JSONEncoder().encode(undoTask)) as! [String: Any]
+legacyCalendarJSON.removeValue(forKey: "hiddenCompletionKeys")
+legacyCalendarJSON.removeValue(forKey: "completedDisplayDates")
+let legacyCalendarData = try! JSONSerialization.data(withJSONObject: legacyCalendarJSON)
+check((try! JSONDecoder().decode(Reminder.self, from: legacyCalendarData)).id == undoTask.id, "Legacy reminders decode")
