@@ -114,9 +114,9 @@ jobs:
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
               assert info["CFBundleShortVersionString"] == "0.10.6"
-              assert info["CFBundleVersion"] == "35"
-              assert info.get("NSRemindersFullAccessUsageDescription")
-              assert info.get("NSRemindersUsageDescription")
+              assert info["CFBundleVersion"] == "36"
+              assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
+              assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
               sound_digests = set()
               for name in ("air.wav", "calm.wav", "phone.wav", "lockscreen.wav", "reminder.wav", "message.wav"):
