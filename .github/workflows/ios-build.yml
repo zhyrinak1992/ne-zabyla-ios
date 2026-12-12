@@ -68,6 +68,18 @@ jobs:
           PY
       - name: Verify Russian glyphs in packaged fonts
         run: swift Tests/verify-fonts.swift
+      - name: Verify Time Sensitive configuration
+        run: |
+          python3 - <<'PY'
+          import pathlib, plistlib
+          entitlements = plistlib.loads(pathlib.Path("Sources/NeZabyla.entitlements").read_bytes())
+          assert entitlements == {"com.apple.developer.usernotifications.time-sensitive": True}
+          project = pathlib.Path("NeZabyla.xcodeproj/project.pbxproj").read_text()
+          assert project.count("CODE_SIGN_ENTITLEMENTS = Sources/NeZabyla.entitlements;") == 2
+          app = pathlib.Path("Sources/NeZabylaApp.swift").read_text()
+          assert "content.interruptionLevel = urgent ? .timeSensitive : .active" in app
+          assert "old.content.interruptionLevel == content.interruptionLevel" in app
+          PY
       - name: Run schedule tests
         run: |
           swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
@@ -113,8 +125,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.6"
-              assert info["CFBundleVersion"] == "36"
+              assert info["CFBundleShortVersionString"] == "0.10.7"
+              assert info["CFBundleVersion"] == "37"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
