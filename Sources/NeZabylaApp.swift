@@ -64,6 +64,38 @@ import EventKit
     @Published var warning: String? = nil
     @Published private(set) var allTimeSensitive = UserDefaults.standard.object(forKey: "notifications.allTimeSensitive") as? Bool ?? true
     @Published private(set) var timeSensitivePermission: UNNotificationSetting = .notSupported
+    @Published private(set) var urgencyTestResult: String? = nil
+    var urgencyPermissionDescription: String {
+        switch timeSensitivePermission {
+        case .enabled: return "iOS: неотложные уведомления разрешены."
+        case .disabled: return "iOS: неотложные уведомления выключены. Проверь настройки уведомлений iPhone."
+        case .notSupported: return "iOS: неотложный режим недоступен. Возможно, право не сохранено при подписании через AltStore."
+        @unknown default: return "iOS: неизвестный статус неотложных уведомлений."
+        }
+    }
+    func testUrgency() async {
+        await authorizeAndPlan()
+        let settings = await center.notificationSettings()
+        timeSensitivePermission = settings.timeSensitiveSetting
+        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral else {
+            urgencyTestResult = "Обычные уведомления не разрешены."
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Не забыла?"
+        content.body = "Проверка неотложного уведомления"
+        content.sound = notificationSound(tone)
+        content.interruptionLevel = .timeSensitive
+        content.threadIdentifier = NotificationGrouping.threadID
+        do {
+            try await center.add(UNNotificationRequest(identifier: testID, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 10, repeats: false)))
+            let pending = await center.pendingNotificationRequests().first { $0.identifier == testID }
+            let level = pending?.content.interruptionLevel == .timeSensitive ? "неотложный" : "не подтверждён"
+            urgencyTestResult = "Запрос принят. Уровень в очереди: " + level + ". Заблокируй iPhone. Проверь системную отметку через 10 секунд."
+        } catch {
+            urgencyTestResult = "iOS отклонила тест: " + error.localizedDescription
+        }
+    }
     func setAllTimeSensitive(_ enabled: Bool) {
         guard enabled != allTimeSensitive else { return }
         allTimeSensitive = enabled
