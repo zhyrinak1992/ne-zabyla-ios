@@ -114,6 +114,51 @@ import EventKit
     }
     @Published private(set) var soundPermission: UNNotificationSetting = .notSupported
     private let testID = "nezabyla.sound-test"
+    private let hourlyRefreshID = "nezabyla.hourly-stack-refresh"
+    @Published private(set) var hourlyStackRefresh = UserDefaults.standard.object(forKey: "notifications.hourlyStackRefresh") as? Bool ?? true
+    func setHourlyStackRefresh(_ enabled: Bool) {
+        guard enabled != hourlyStackRefresh else { return }
+        hourlyStackRefresh = enabled
+        UserDefaults.standard.set(enabled, forKey: "notifications.hourlyStackRefresh")
+        dirty = true
+        if !enabled {
+            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
+            center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+        }
+        Task { await replan() }
+    }
+    // A single independent repeating request, never a copy of a real task.
+    // Keep an unchanged trigger so reopening the app does not restart the hour.
+    private func reconcileHourlyRefresh(_ existing: [UNNotificationRequest]) async {
+        guard hourlyStackRefresh else {
+            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
+            center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+            return
+        }
+        if let old = existing.first(where: { $0.identifier == hourlyRefreshID }),
+           let trigger = old.trigger as? UNTimeIntervalNotificationTrigger,
+           trigger.repeats, trigger.timeInterval == 3600,
+           old.content.sound == nil,
+           old.content.threadIdentifier == NotificationGrouping.threadID,
+           old.content.interruptionLevel == .active { return }
+        let content = UNMutableNotificationContent()
+        content.title = "Не забыла?"
+        content.body = "Твои напоминания здесь."
+        content.sound = nil
+        content.interruptionLevel = .active
+        content.threadIdentifier = NotificationGrouping.threadID
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: true)
+        do {
+            try await center.add(UNNotificationRequest(identifier: hourlyRefreshID, content: content, trigger: trigger))
+        } catch {
+            warning = "Не удалось настроить тихое обновление: " + error.localizedDescription
+        }
+        // The switch may have changed while add() was suspended.
+        if !hourlyStackRefresh {
+            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
+            center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+        }
+    }
     func selectTone(_ choice: NoticeTone) {
         choice.persist()
         tone = choice
@@ -324,7 +369,7 @@ import EventKit
             if phraseRotation != previousRotation { phraseRotation.persist() }
             let wanted = Set(plan.map(\.id))
             let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.identifier, $0) })
-            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && !wanted.contains($0) })
+            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && $0 != hourlyRefreshID && !wanted.contains($0) })
             // Keep unchanged pending requests; do not reset their countdown.
             for n in plan {
                 if dirty { break }
@@ -366,9 +411,11 @@ import EventKit
                 if dirty { break }
             }
             if dirty { continue }
+            await reconcileHourlyRefresh(existing)
+            if dirty { continue }
             let pending = await center.pendingNotificationRequests()
             if dirty { continue }
-            let reminderRequests = pending.filter { $0.identifier != testID }
+            let reminderRequests = pending.filter { $0.identifier != testID && $0.identifier != hourlyRefreshID }
             scheduledCount = reminderRequests.count
             lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
             await cleanDeliveredDuplicates()

@@ -79,6 +79,17 @@ jobs:
           app = pathlib.Path("Sources/NeZabylaApp.swift").read_text()
           assert "content.interruptionLevel = urgent ? .timeSensitive : .active" in app
           assert "old.content.interruptionLevel == content.interruptionLevel" in app
+          refresh = app.split("private func reconcileHourlyRefresh(", 1)[1].split("func selectTone(", 1)[0]
+          assert "UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: true)" in refresh
+          assert "content.sound = nil" in refresh
+          assert "content.interruptionLevel = .active" in refresh
+          assert "content.threadIdentifier = NotificationGrouping.threadID" in refresh
+          assert "identifier: hourlyRefreshID" in refresh
+          assert "categoryIdentifier =" not in refresh
+          assert "content.userInfo =" not in refresh
+          assert "$0 != testID && $0 != hourlyRefreshID && !wanted.contains($0)" in app
+          assert "await reconcileHourlyRefresh(existing)" in app
+          assert "let plan = Planner.plan(snapshot, now: Date())" in app
           assert "requestFullAccessToReminders" not in app
           assert "requestAccess(to: .reminder)" not in app
           assert "syncNativeReminders" not in app
@@ -146,8 +157,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.9"
-              assert info["CFBundleVersion"] == "39"
+              assert info["CFBundleShortVersionString"] == "0.10.10"
+              assert info["CFBundleVersion"] == "40"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
