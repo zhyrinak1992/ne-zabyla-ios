@@ -80,7 +80,7 @@ jobs:
           assert "content.interruptionLevel = urgent ? .timeSensitive : .active" in app
           assert "old.content.interruptionLevel == content.interruptionLevel" in app
           refresh = app.split("private func reconcileHourlyRefresh(", 1)[1].split("func selectTone(", 1)[0]
-          assert "UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: true)" in refresh
+          assert "UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)" in refresh
           assert "content.sound = nil" in refresh
           assert "content.interruptionLevel = .active" in refresh
           assert "content.threadIdentifier = NotificationGrouping.threadID" in refresh
@@ -157,8 +157,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.10"
-              assert info["CFBundleVersion"] == "40"
+              assert info["CFBundleShortVersionString"] == "0.10.11"
+              assert info["CFBundleVersion"] == "41"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib

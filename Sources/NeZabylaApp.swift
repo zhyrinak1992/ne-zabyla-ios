@@ -128,7 +128,7 @@ import EventKit
         Task { await replan() }
     }
     // A single independent repeating request, never a copy of a real task.
-    // Keep an unchanged trigger so reopening the app does not restart the hour.
+    // Keep an unchanged trigger so reopening the app does not restart the half-hour interval.
     private func reconcileHourlyRefresh(_ existing: [UNNotificationRequest]) async {
         guard hourlyStackRefresh else {
             center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
@@ -137,7 +137,7 @@ import EventKit
         }
         if let old = existing.first(where: { $0.identifier == hourlyRefreshID }),
            let trigger = old.trigger as? UNTimeIntervalNotificationTrigger,
-           trigger.repeats, trigger.timeInterval == 3600,
+           trigger.repeats, trigger.timeInterval == 1800,
            old.content.sound == nil,
            old.content.threadIdentifier == NotificationGrouping.threadID,
            old.content.interruptionLevel == .active { return }
@@ -147,7 +147,7 @@ import EventKit
         content.sound = nil
         content.interruptionLevel = .active
         content.threadIdentifier = NotificationGrouping.threadID
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 3600, repeats: true)
+        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)
         do {
             try await center.add(UNNotificationRequest(identifier: hourlyRefreshID, content: content, trigger: trigger))
         } catch {
