@@ -161,18 +161,22 @@ struct Reminder: Codable, Identifiable {
     var weekdays = [2,3,4,5,6]
     var customTimes: [Int:ClockTime] = [:]
     var medication = false
-    // Opt-in native Reminders experiment; absent means disabled on older installs.
+    // Decode the retired experiment's optional field only for migration.
     var nativeMirrorPreference: Bool? = nil
-    var nativeMirror: Bool {
-        get { nativeMirrorPreference == true }
-        set { nativeMirrorPreference = newValue }
+    @discardableResult
+    mutating func retireNativeMirror() -> Bool {
+        guard nativeMirrorPreference != nil else { return false }
+        // Keep the effective single-alert behavior for former screen-mode tasks.
+        if nativeMirrorPreference == true { automaticRetryPreference = false }
+        nativeMirrorPreference = nil
+        return true
     }
     var vary = false
     // Optional on disk for backward compatibility: missing in older versions
     // means the previously universal retry behavior. New tasks default to off.
     var automaticRetryPreference: Bool? = false
     var automaticRetry: Bool {
-        get { !nativeMirror && (automaticRetryPreference ?? true) }
+        get { automaticRetryPreference ?? true }
         set { automaticRetryPreference = newValue }
     }
     // Optional persisted field: existing reminders keep their original 10-minute interval.
@@ -572,7 +576,7 @@ struct PhraseRotation: Codable, Equatable {
 }
 struct Planner {
     // Finite offline batch; allocate across tasks before spending slots on retries.
-    static func plan(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current, limit: Int = 60, nativeCovered: Set<String> = []) -> [PlannedNotice] {
+    static func plan(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current, limit: Int = 60) -> [PlannedNotice] {
         let capacity = min(60, max(0, limit))
         guard capacity > 0 else { return [] }
         let future = c.date(byAdding: .day, value: 366, to: now) ?? now
@@ -588,7 +592,7 @@ struct Planner {
             var starts: [PlannedNotice] = []
             for (i, due) in dates.enumerated() {
                 let key = r.key(due)
-                if r.completed[key] != nil || r.isSkipped(due) || (r.nativeMirror && nativeCovered.contains(r.id.uuidString + "|" + key)) { continue }
+                if r.completed[key] != nil || r.isSkipped(due) { continue }
                 let next = i + 1 < dates.count ? dates[i+1] : nil
                 if r.medication, let next, next <= now { continue }
                 let anchor = r.snoozed[key] ?? due
@@ -755,15 +759,3 @@ enum ReminderCalendar {
 }
 
 
-struct NativeReminderTarget: Equatable {
-    let due: Date
-    let fire: Date
-    static func select(_ reminder: Reminder, now: Date, calendar c: Calendar = .current) -> Self? {
-        guard reminder.nativeMirror, reminder.enabled, !reminder.archived else { return nil }
-        let horizon = c.date(byAdding: .day, value: 366, to: now) ?? now
-        let upcoming = reminder.displayedOccurrences(from: now, through: horizon, calendar: c)
-            .first { reminder.completed[reminder.key($0)] == nil }
-        guard let due = reminder.openOccurrences(at: now, calendar: c).last ?? upcoming else { return nil }
-        return Self(due: due, fire: reminder.snoozed[reminder.key(due)] ?? reminder.displayDate(due, calendar: c))
-    }
-}

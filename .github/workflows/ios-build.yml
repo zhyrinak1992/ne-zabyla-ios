@@ -79,6 +79,13 @@ jobs:
           app = pathlib.Path("Sources/NeZabylaApp.swift").read_text()
           assert "content.interruptionLevel = urgent ? .timeSensitive : .active" in app
           assert "old.content.interruptionLevel == content.interruptionLevel" in app
+          assert "requestFullAccessToReminders" not in app
+          assert "requestAccess(to: .reminder)" not in app
+          assert "syncNativeReminders" not in app
+          assert "nativeCovered" not in app
+          assert "EKReminder(eventStore:" not in app
+          assert "eventStore.remove(item, commit: true)" in app
+          assert "item.url == marker" in app
           PY
       - name: Run schedule tests
         run: |
@@ -125,8 +132,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.7"
-              assert info["CFBundleVersion"] == "37"
+              assert info["CFBundleShortVersionString"] == "0.10.8"
+              assert info["CFBundleVersion"] == "38"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib

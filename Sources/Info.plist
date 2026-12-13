@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>NSRemindersFullAccessUsageDescription</key>
-    <string>Для показа выбранных дел через системные Напоминания и синхронизации отметок.</string>
+    <string>Только для удаления старых копий, созданных предыдущей версией. Новый доступ не запрашивается.</string>
     <key>NSRemindersUsageDescription</key>
-    <string>Для показа выбранных дел через системные Напоминания.</string>
+    <string>Только для удаления старых копий предыдущей версии.</string>
 </dict>
 </plist>

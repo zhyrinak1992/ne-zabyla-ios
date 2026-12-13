@@ -536,27 +536,26 @@ let persistedArchive = try! JSONDecoder().decode(Reminder.self, from: JSONEncode
 check(persistedArchive.archived && persistedArchive.visibleCompletions.count == 1, "Archived state and history persist")
 
 
-// Native mirror target selection is opt-in and does not change local planning.
-var nativeTask = Reminder()
-nativeTask.start = dt(27,8)
-nativeTask.rule = .daily
-check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c) == nil, "Native mirror defaults off")
-let localPlanBeforeNative = Planner.plan([nativeTask], now: dt(27,7), calendar: c)
-nativeTask.nativeMirror = true
-check(Planner.plan([nativeTask], now: dt(27,7), calendar: c) == localPlanBeforeNative, "Unavailable mirror falls back to one local alert")
-nativeTask.automaticRetry = true
-check(!nativeTask.automaticRetry, "Screen mode disables automatic retry")
-let coveredNativeKey = nativeTask.id.uuidString + "|" + nativeTask.key(dt(27,8))
-let coveredNativePlan = Planner.plan([nativeTask], now: dt(27,7), calendar: c, nativeCovered: [coveredNativeKey])
-check(!coveredNativePlan.contains { $0.occurrence == dt(27,8) }, "Confirmed native reminder has no duplicate local alerts")
-check(coveredNativePlan.contains { $0.occurrence == dt(28,8) && $0.fire == dt(28,8) }, "Future occurrence has single local fallback")
-check(Planner.plan([nativeTask], now: dt(27,7), calendar: c).filter { $0.occurrence == dt(27,8) }.count == 1, "Missing native copy gets one alert only")
-nativeTask.nativeMirror = false
-check(nativeTask.automaticRetry, "Ordinary mode restores saved retry preference")
-nativeTask.nativeMirror = true
-check(NativeReminderTarget.select(nativeTask, now: dt(27,7), calendar: c)?.due == dt(27,8), "Mirror selects next occurrence")
-check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(27,8), "Mirror retains open occurrence")
-check(nativeTask.applyAction(due: dt(27,8), now: dt(27,9), snooze: false, calendar: c), "Complete mirrored occurrence")
-check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c)?.due == dt(28,8), "Mirror advances after completion")
-nativeTask.archive()
-check(NativeReminderTarget.select(nativeTask, now: dt(27,9), calendar: c) == nil, "Archive stops native mirror")
+// Retired native screen mode: preserve data and effective alert behavior.
+var formerMirror = Reminder()
+formerMirror.start = dt(27,8)
+formerMirror.rule = .daily
+formerMirror.nativeMirrorPreference = true
+formerMirror.automaticRetry = true
+let formerID = formerMirror.id
+let formerStart = formerMirror.start
+check(formerMirror.applyAction(due: dt(27,8), now: dt(27,8,1), snooze: false, calendar: c), "Complete before migration")
+let formerHistory = formerMirror.completed
+let oldData = try! JSONEncoder().encode(formerMirror)
+var migratedMirror = try! JSONDecoder().decode(Reminder.self, from: oldData)
+check(migratedMirror.retireNativeMirror(), "Retire old screen mode")
+check(migratedMirror.nativeMirrorPreference == nil && !migratedMirror.automaticRetry, "Former screen mode keeps single alert")
+check(migratedMirror.id == formerID && migratedMirror.start == formerStart && migratedMirror.completed == formerHistory, "Identity, schedule, history preserved")
+check(!migratedMirror.retireNativeMirror(), "Migration idempotent")
+let migratedPlan = Planner.plan([migratedMirror], now: dt(27,9), calendar: c)
+check(migratedPlan.filter { $0.occurrence == dt(28,8) }.count == 1, "Next occurrence delivered locally")
+var normalReminder = Reminder()
+normalReminder.automaticRetry = true
+normalReminder.nativeMirrorPreference = false
+check(normalReminder.retireNativeMirror() && normalReminder.automaticRetry, "Normal retry preference preserved")
+check(!normalReminder.retireNativeMirror(), "No further migration")
