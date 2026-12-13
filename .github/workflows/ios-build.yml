@@ -68,16 +68,19 @@ jobs:
           PY
       - name: Verify Russian glyphs in packaged fonts
         run: swift Tests/verify-fonts.swift
-      - name: Verify Time Sensitive configuration
+      - name: Verify ordinary notifications and retired integration
         run: |
           python3 - <<'PY'
           import pathlib, plistlib
-          entitlements = plistlib.loads(pathlib.Path("Sources/NeZabyla.entitlements").read_bytes())
-          assert entitlements == {"com.apple.developer.usernotifications.time-sensitive": True}
           project = pathlib.Path("NeZabyla.xcodeproj/project.pbxproj").read_text()
-          assert project.count("CODE_SIGN_ENTITLEMENTS = Sources/NeZabyla.entitlements;") == 2
           app = pathlib.Path("Sources/NeZabylaApp.swift").read_text()
-          assert "content.interruptionLevel = urgent ? .timeSensitive : .active" in app
+          views = pathlib.Path("Sources/Views.swift").read_text()
+          assert "CODE_SIGN_ENTITLEMENTS" not in project
+          assert "com.apple.TimeSensitiveNotifications" not in project
+          assert ".timeSensitive" not in app
+          assert "testUrgency" not in views
+          assert "allTimeSensitive" not in views
+          assert "content.interruptionLevel = .active" in app
           assert "old.content.interruptionLevel == content.interruptionLevel" in app
           refresh = app.split("private func reconcileHourlyRefresh(", 1)[1].split("func selectTone(", 1)[0]
           assert "UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)" in refresh
@@ -126,27 +129,13 @@ jobs:
           done
           swift Tests/verify-sounds.swift "$app"
           echo "Device compilation succeeded; signing and real-device tests still required." >> "$GITHUB_STEP_SUMMARY"
-      - name: Package IPA for AltStore Classic (ad-hoc entitlement carrier; requires AltStore signing)
+      - name: Package IPA for AltStore Classic (unsigned)
         run: |
           set -euo pipefail
           app="$RUNNER_TEMP/nezabyla-device/Build/Products/Release-iphoneos/NeZabyla.app"
           stage="$RUNNER_TEMP/nezabyla-ipa"
           mkdir -p "$stage/Payload"
           ditto "$app" "$stage/Payload/NeZabyla.app"
-          # Embed the requested capability in the Mach-O signature so a
-          # legitimate re-signer can discover it. No Apple identity/profile
-          # is bundled; this is NOT an installable device signature.
-          staged_app="$stage/Payload/NeZabyla.app"
-          /usr/bin/codesign --force --sign - --entitlements Sources/NeZabyla.entitlements --generate-entitlement-der "$staged_app"
-          /usr/bin/codesign --verify --strict "$staged_app"
-          /usr/bin/codesign -d --entitlements :- "$staged_app" > "$RUNNER_TEMP/embedded-entitlements.plist"
-          python3 - "$RUNNER_TEMP/embedded-entitlements.plist" <<'PY'
-          import sys, plistlib
-          with open(sys.argv[1], "rb") as f:
-              actual = plistlib.load(f)
-          assert actual.get("com.apple.developer.usernotifications.time-sensitive") is True, actual
-          print("Time Sensitive entitlement embedded in ad-hoc signature; final provisioning and re-signing still required.")
-          PY
           (cd "$stage" && /usr/bin/zip -qry "$RUNNER_TEMP/NeZabyla.ipa" Payload)
           python3 - "$RUNNER_TEMP/NeZabyla.ipa" <<'PY'
           import sys, zipfile, plistlib
@@ -157,8 +146,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.11"
-              assert info["CFBundleVersion"] == "41"
+              assert info["CFBundleShortVersionString"] == "0.10.12"
+              assert info["CFBundleVersion"] == "42"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
@@ -209,7 +198,6 @@ jobs:
           path: |
             ${{ runner.temp }}/NeZabyla.ipa
             ${{ runner.temp }}/NeZabyla.ipa.sha256
-            ${{ runner.temp }}/embedded-entitlements.plist
           if-no-files-found: error
       - name: Upload device-build log
         if: always()

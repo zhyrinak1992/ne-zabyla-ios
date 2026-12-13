@@ -62,47 +62,6 @@ import EventKit
         }
     }
     @Published var warning: String? = nil
-    @Published private(set) var allTimeSensitive = UserDefaults.standard.object(forKey: "notifications.allTimeSensitive") as? Bool ?? true
-    @Published private(set) var timeSensitivePermission: UNNotificationSetting = .notSupported
-    @Published private(set) var urgencyTestResult: String? = nil
-    var urgencyPermissionDescription: String {
-        switch timeSensitivePermission {
-        case .enabled: return "iOS: неотложные уведомления разрешены."
-        case .disabled: return "iOS: неотложные уведомления выключены. Проверь настройки уведомлений iPhone."
-        case .notSupported: return "iOS: неотложный режим недоступен. Возможно, право не сохранено при подписании через AltStore."
-        @unknown default: return "iOS: неизвестный статус неотложных уведомлений."
-        }
-    }
-    func testUrgency() async {
-        await authorizeAndPlan()
-        let settings = await center.notificationSettings()
-        timeSensitivePermission = settings.timeSensitiveSetting
-        guard settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional || settings.authorizationStatus == .ephemeral else {
-            urgencyTestResult = "Обычные уведомления не разрешены."
-            return
-        }
-        let content = UNMutableNotificationContent()
-        content.title = "Не забыла?"
-        content.body = "Проверка неотложного уведомления"
-        content.sound = notificationSound(tone)
-        content.interruptionLevel = .timeSensitive
-        content.threadIdentifier = NotificationGrouping.threadID
-        do {
-            try await center.add(UNNotificationRequest(identifier: testID, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 10, repeats: false)))
-            let pending = await center.pendingNotificationRequests().first { $0.identifier == testID }
-            let level = pending?.content.interruptionLevel == .timeSensitive ? "неотложный" : "не подтверждён"
-            urgencyTestResult = "Запрос принят. Уровень в очереди: " + level + ". Заблокируй iPhone. Проверь системную отметку через 10 секунд."
-        } catch {
-            urgencyTestResult = "iOS отклонила тест: " + error.localizedDescription
-        }
-    }
-    func setAllTimeSensitive(_ enabled: Bool) {
-        guard enabled != allTimeSensitive else { return }
-        allTimeSensitive = enabled
-        UserDefaults.standard.set(enabled, forKey: "notifications.allTimeSensitive")
-        dirty = true
-        Task { await authorizeAndPlan() }
-    }
     @Published private(set) var tone: NoticeTone = .selected
     @Published private(set) var character: ReminderCharacter = .selected
     func selectCharacter(_ choice: ReminderCharacter) {
@@ -196,6 +155,9 @@ import EventKit
     private let file = "reminders.v1"
     private var phraseRotation = PhraseRotation.load()
     private init() {
+        UserDefaults.standard.removeObject(forKey: "notifications.allTimeSensitive")
+        center.removePendingNotificationRequests(withIdentifiers: [testID])
+        center.removeDeliveredNotifications(withIdentifiers: [testID])
         if let data = UserDefaults.standard.data(forKey: file) {
             do {
                 reminders = try JSONDecoder().decode([Reminder].self, from: data)
@@ -303,7 +265,6 @@ import EventKit
         }
         let status = await center.notificationSettings()
         soundPermission = status.soundSetting
-        timeSensitivePermission = status.timeSensitiveSetting
         if status.authorizationStatus == .denied { warning = "Уведомления отключены. Разрешите их в настройках iPhone." }
         else if status.lockScreenSetting == .disabled { warning = "Показ на заблокированном экране выключен в настройках iPhone." }
         else if tone != .silent && status.soundSetting != .enabled { warning = "Звук уведомлений отключён в настройках iPhone." }
@@ -360,7 +321,6 @@ import EventKit
             let snapshot = reminders
             let tone = self.tone
             let character = self.character
-            let urgent = allTimeSensitive
             let plan = Planner.plan(snapshot, now: Date())
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
@@ -379,7 +339,7 @@ import EventKit
                 let content = UNMutableNotificationContent()
                 content.title = "Не забыла?"
                 content.sound = notificationSound(tone)
-                content.interruptionLevel = urgent ? .timeSensitive : .active
+                content.interruptionLevel = .active
                 content.body = r.body(at: n.index, character: character, variant: variants[n.id])
                 if !r.medication && r.rule != .once {
                     content.subtitle = r.displayDate(n.occurrence).formatted(date: .abbreviated, time: .shortened)
@@ -397,17 +357,7 @@ import EventKit
                    let fire = (old.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate(), abs(fire.timeIntervalSince(n.fire)) < 2 { continue }
                 let trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, delay), repeats: false)
                 do { try await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger)) }
-                catch {
-                    // A signing profile may not support Time Sensitive.
-                    // Preserve delivery using an ordinary local notification.
-                    if urgent {
-                        content.interruptionLevel = .active
-                        do {
-                            try await center.add(UNNotificationRequest(identifier: n.id, content: content, trigger: trigger))
-                            warning = "Неотложный режим недоступен. Обычные уведомления сохранены."
-                        } catch { warning = "Не удалось запланировать уведомление: \(error.localizedDescription)" }
-                    } else { warning = "Не удалось запланировать уведомление: \(error.localizedDescription)" }
-                }
+                catch { warning = "Не удалось запланировать уведомление: \(error.localizedDescription)" }
                 if dirty { break }
             }
             if dirty { continue }
