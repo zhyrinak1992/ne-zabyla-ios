@@ -579,3 +579,24 @@ midnightTask.start = dt(28,0)
 midnightTask.rule = .once
 check(ReminderCalendar.dayEntries([midnightTask], day: dt(27,12), calendar: c).isEmpty, "Midnight task belongs only to next day")
 check(ReminderCalendar.dayEntries([midnightTask], day: dt(28,12), calendar: c).count == 1, "Midnight task included on correct day")
+
+
+// Shopping checklist is independent of scheduled reminders.
+var basket = ShoppingList()
+check(!basket.add("   "), "Shopping rejects blank names")
+check(basket.add("  Молоко  ") && basket.add("Яйца — 10 шт."), "Shopping adds and trims entries")
+let milkID = basket.items[0].id
+let eggsID = basket.items[1].id
+check(basket.items[0].name == "Молоко", "Shopping trims name")
+check(basket.toggle(milkID) && basket.purchased.map(\.id) == [milkID] && basket.pending.map(\.id) == [eggsID], "Purchased moves out of pending")
+let basketData = try! JSONEncoder().encode(basket)
+var loadedBasket = try! JSONDecoder().decode(ShoppingList.self, from: basketData)
+check(loadedBasket == basket, "Shopping persists IDs and purchased state")
+check(loadedBasket.toggle(milkID) && loadedBasket.pending.count == 2, "Undo purchased")
+check(loadedBasket.rename(eggsID, to: "Яйца — 20 шт.") && !loadedBasket.rename(eggsID, to: " "), "Edit preserves identity and rejects blanks")
+check(loadedBasket.toggle(milkID), "Purchase again")
+loadedBasket.clearPurchased()
+check(loadedBasket.items.map(\.id) == [eggsID] && loadedBasket.items.first?.name == "Яйца — 20 шт.", "Clear purchased preserves pending")
+loadedBasket.remove(eggsID)
+check(loadedBasket.items.isEmpty, "Delete individual purchase")
+check(ShoppingList.preferenceKey != ThoughtNotebook.preferenceKey && ShoppingList.preferenceKey != "reminders.v1", "Shopping storage isolated")

@@ -8,6 +8,8 @@ import EventKit
     static let shared = ReminderStore()
     @Published private(set) var reminders: [Reminder] = []
     @Published private(set) var notebook = ThoughtNotebook()
+    @Published private(set) var shopping = ShoppingList()
+    @Published private(set) var shoppingAvailable = true
     private var notebookReadable = true
     private var remindersReadable = true
     private let legacyMirrorMapKey = "nativeReminders.mirrors.v1"
@@ -173,6 +175,43 @@ import EventKit
             do { notebook = try JSONDecoder().decode(ThoughtNotebook.self, from: data) }
             catch { notebookReadable = false }
         }
+        if UserDefaults.standard.object(forKey: ShoppingList.preferenceKey) != nil {
+            if let data = UserDefaults.standard.data(forKey: ShoppingList.preferenceKey),
+               let saved = try? JSONDecoder().decode(ShoppingList.self, from: data),
+               Set(saved.items.map(\.id)).count == saved.items.count {
+                shopping = saved
+            } else {
+                shoppingAvailable = false
+            }
+        }
+    }
+    private func persistShopping(_ next: ShoppingList) -> Bool {
+        guard shoppingAvailable, let data = try? JSONEncoder().encode(next) else { return false }
+        UserDefaults.standard.set(data, forKey: ShoppingList.preferenceKey)
+        shopping = next
+        return true
+    }
+    func addPurchase(_ name: String) -> Bool {
+        var next = shopping
+        return next.add(name) && persistShopping(next)
+    }
+    func renamePurchase(_ id: UUID, to name: String) -> Bool {
+        var next = shopping
+        return next.rename(id, to: name) && persistShopping(next)
+    }
+    func togglePurchase(_ id: UUID) -> Bool {
+        var next = shopping
+        return next.toggle(id) && persistShopping(next)
+    }
+    func removePurchase(_ id: UUID) -> Bool {
+        var next = shopping
+        next.remove(id)
+        return persistShopping(next)
+    }
+    func clearPurchased() -> Bool {
+        var next = shopping
+        next.clearPurchased()
+        return persistShopping(next)
     }
     private func persistNotebook(_ next: ThoughtNotebook) -> Bool {
         guard notebookReadable, let data = try? JSONEncoder().encode(next) else { return false }

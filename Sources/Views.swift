@@ -304,6 +304,7 @@ struct HomeView: View {
     @State private var showAdd = false
     @State private var showSettings = false
     @State private var showNotebook = false
+    @State private var showShopping = false
     @State private var showCalendar = false
     @State private var calendarDay = Calendar.current.startOfDay(for: Date())
     // nil follows the real current day, including after midnight.
@@ -319,7 +320,9 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if showNotebook {
+                if showShopping {
+                    ShoppingListView()
+                } else if showNotebook {
                     NotebookView()
                 } else if showCalendar {
                     ReminderCalendarView(selectedDay: $calendarDay, onEdit: { draft = $0 }, onRestore: { historyToRestore = $0 })
@@ -360,7 +363,7 @@ struct HomeView: View {
                 }
             }.safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
-                    if !showSections && !showNotebook && (showCalendar || !isBrowsingPast) {
+                    if !showSections && !showNotebook && !showShopping && (showCalendar || !isBrowsingPast) {
                         Button {
                             addDate = showCalendar ? calendarDay : selectedHomeDay
                             showAdd = true
@@ -372,23 +375,33 @@ struct HomeView: View {
                     }
                     Divider().overlay(accent.opacity(0.10))
                     HStack(spacing: 4) {
-                        navigationItem("Сегодня", symbol: "house", selected: !showSections && !showNotebook && !showCalendar) {
+                        navigationItem("Сегодня", symbol: "house", selected: !showSections && !showNotebook && !showCalendar && !showShopping) {
+                            showShopping = false
                             showNotebook = false
                             showSections = false
                             showCalendar = false
                             resetHomeDay()
                         }
                         navigationItem("Календарь", symbol: "calendar", selected: showCalendar) {
+                            showShopping = false
                             showNotebook = false
                             showSections = false
                             showCalendar = true
                         }
-                        navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections && !showNotebook) {
+                        navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections && !showNotebook && !showShopping) {
+                            showShopping = false
                             showNotebook = false
                             showCalendar = false
                             showSections = true
                         }
+                        navigationItem("Покупки", symbol: "basket", selected: showShopping) {
+                            showNotebook = false
+                            showSections = false
+                            showCalendar = false
+                            showShopping = true
+                        }
                         navigationItem("Мысли", symbol: "note.text", selected: showNotebook) {
+                            showShopping = false
                             showSections = false
                             showCalendar = false
                             showNotebook = true
@@ -419,7 +432,7 @@ struct HomeView: View {
             Text("Все записи «\(entry.title)» будут удалены безвозвратно.")
         }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, даже если все дела выполнены. Не повторяет сами дела. Положение общей стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.13").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, даже если все дела выполнены. Не повторяет сами дела. Положение общей стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.14").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -1136,6 +1149,134 @@ struct ReminderEditor: View {
     }
 }
 
+private struct ShoppingListView: View {
+    @EnvironmentObject private var store: ReminderStore
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var name = ""
+    @State private var editing: ShoppingItem?
+    @State private var editedName = ""
+    @State private var deleting: ShoppingItem?
+    @State private var confirmClear = false
+    @State private var failed = false
+    @FocusState private var inputFocused: Bool
+    private var palette: Palette { theme.palette }
+
+    private func add() {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if store.addPurchase(name) { name = "" } else { failed = true }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .center) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Список покупок").font(typeface.font(.title3, weight: .regular))
+                            .foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
+                        Text("Осталось купить: \(store.shopping.pending.count)")
+                            .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "basket").font(.system(size: 28, weight: .light)).foregroundStyle(palette.accent)
+                }
+                if !store.shoppingAvailable {
+                    Text("Не удалось прочитать список. Сохранённые данные не будут перезаписаны.")
+                        .font(typeface.font(.subheadline)).foregroundStyle(.red)
+                } else {
+                    HStack(spacing: 10) {
+                        TextField("Что нужно купить?", text: $name)
+                            .font(typeface.font(.body)).focused($inputFocused)
+                            .submitLabel(.done).onSubmit { add() }
+                            .padding(.leading, 12).frame(minHeight: 48)
+                            .accessibilityLabel("Название покупки")
+                        Button { add() } label: {
+                            Image(systemName: "plus").font(.system(size: 19, weight: .medium))
+                                .frame(width: 44, height: 44)
+                                .foregroundStyle(palette.buttonText)
+                                .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
+                        }.buttonStyle(.plain)
+                            .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .accessibilityLabel("Добавить покупку")
+                    }.padding(5).background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 15))
+                    if store.shopping.items.isEmpty {
+                        Text("Список пока пуст. Добавь первую покупку.")
+                            .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                            .padding(.vertical, 12)
+                    } else {
+                        if !store.shopping.pending.isEmpty {
+                            Text("Нужно купить").font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(palette.ink)
+                            ForEach(store.shopping.pending) { item in purchaseRow(item) }
+                        }
+                        if !store.shopping.purchased.isEmpty {
+                            HStack {
+                                Text("Куплено · \(store.shopping.purchased.count)")
+                                    .font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(palette.ink)
+                                Spacer()
+                                Button("Очистить") { confirmClear = true }
+                                    .font(typeface.font(.caption)).foregroundStyle(palette.accent)
+                            }.padding(.top, 8)
+                            ForEach(store.shopping.purchased) { item in purchaseRow(item) }
+                        }
+                    }
+                }
+            }.padding(.horizontal, 22).padding(.vertical, 16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }.scrollDismissesKeyboard(.interactively)
+            .tint(palette.accent)
+            .alert("Изменить покупку", isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } })) {
+                TextField("Название", text: $editedName)
+                Button("Сохранить") {
+                    if let item = editing, !store.renamePurchase(item.id, to: editedName) { failed = true }
+                    editing = nil
+                }.disabled(editedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Button("Отмена", role: .cancel) { editing = nil }
+            }
+            .alert("Удалить покупку?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { item in
+                Button("Удалить", role: .destructive) {
+                    if !store.removePurchase(item.id) { failed = true }
+                    deleting = nil
+                }
+                Button("Отмена", role: .cancel) { deleting = nil }
+            } message: { item in Text(item.name) }
+            .alert("Очистить купленное?", isPresented: $confirmClear) {
+                Button("Очистить", role: .destructive) { if !store.clearPurchased() { failed = true } }
+                Button("Отмена", role: .cancel) {}
+            } message: { Text("Позиции, которые ещё нужно купить, останутся в списке.") }
+            .alert("Не удалось сохранить покупку", isPresented: $failed) {
+                Button("Понятно", role: .cancel) {}
+            }
+    }
+
+    private func purchaseRow(_ item: ShoppingItem) -> some View {
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.18)) {
+                    if !store.togglePurchase(item.id) { failed = true }
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: item.purchased ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 23, weight: .regular)).foregroundStyle(palette.accent)
+                    Text(item.name).font(typeface.font(.body))
+                        .foregroundStyle(item.purchased ? Color.secondary : palette.ink)
+                        .strikethrough(item.purchased)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.padding(.leading, 13).padding(.vertical, 13)
+                    .frame(minHeight: 48).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .accessibilityLabel(item.name)
+                .accessibilityHint(item.purchased ? "Вернуть в список покупок" : "Отметить купленным")
+            Menu {
+                Button { editedName = item.name; editing = item } label: { Label("Изменить", systemImage: "pencil") }
+                Button(role: .destructive) { deleting = item } label: { Label("Удалить", systemImage: "trash") }
+            } label: {
+                Image(systemName: "ellipsis").foregroundStyle(palette.accent)
+                    .frame(width: 44, height: 44)
+            }.accessibilityLabel("Действия: " + item.name)
+        }.background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 15))
+    }
+}
 private struct NotebookView: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green

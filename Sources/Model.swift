@@ -492,6 +492,40 @@ struct ThoughtNotebook: Codable, Equatable {
     }
     mutating func remove(_ id: UUID) { notes.removeAll { $0.id == id } }
 }
+// A separate local shopping checklist; no scheduling or reminder identity.
+struct ShoppingItem: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var name: String
+    var purchased = false
+}
+struct ShoppingList: Codable, Equatable {
+    static let preferenceKey = "shopping.v1"
+    private(set) var items: [ShoppingItem] = []
+    var pending: [ShoppingItem] { items.filter { !$0.purchased } }
+    var purchased: [ShoppingItem] { items.filter { $0.purchased } }
+    @discardableResult
+    mutating func add(_ text: String) -> Bool {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return false }
+        items.append(ShoppingItem(name: name))
+        return true
+    }
+    @discardableResult
+    mutating func rename(_ id: UUID, to text: String) -> Bool {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, let i = items.firstIndex(where: { $0.id == id }) else { return false }
+        items[i].name = name
+        return true
+    }
+    @discardableResult
+    mutating func toggle(_ id: UUID) -> Bool {
+        guard let i = items.firstIndex(where: { $0.id == id }) else { return false }
+        items[i].purchased.toggle()
+        return true
+    }
+    mutating func remove(_ id: UUID) { items.removeAll { $0.id == id } }
+    mutating func clearPurchased() { items.removeAll { $0.purchased } }
+}
 // Only delivered retries of the same occurrence are duplicates.
 struct DeliveredNoticeStamp {
     let identifier: String
