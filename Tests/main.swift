@@ -559,3 +559,23 @@ normalReminder.automaticRetry = true
 normalReminder.nativeMirrorPreference = false
 check(normalReminder.retireNativeMirror() && normalReminder.automaticRetry, "Normal retry preference preserved")
 check(!normalReminder.retireNativeMirror(), "No further migration")
+
+
+// Browsing a day uses the same occurrence identities, completion history and effective dates as the calendar.
+var browseTask = Reminder()
+browseTask.title = "Browse daily"
+browseTask.start = dt(27,8)
+browseTask.rule = .daily
+browseTask.completed[browseTask.key(dt(27,8))] = dt(27,8,2)
+let previousDay = ReminderCalendar.dayEntries([browseTask], day: dt(27,17), calendar: c)
+check(previousDay.count == 1 && previousDay.first?.completed == true && previousDay.first?.due == dt(27,8), "Day browser shows completed previous occurrence")
+let nextDay = ReminderCalendar.dayEntries([browseTask], day: dt(28,17), calendar: c)
+check(nextDay.count == 1 && nextDay.first?.completed == false && nextDay.first?.due == dt(28,8), "Day browser shows upcoming occurrence without changing prior completion")
+check(ReminderCalendar.dayEntries([browseTask], day: dt(26,12), calendar: c).isEmpty, "Day browser before task start is empty")
+check(ReminderCalendar.shiftDay(dt(30,18), by: 1, calendar: c) == c.date(byAdding: .day, value: 1, to: dt(30,0)), "Day browser crosses month boundary")
+check(ReminderCalendar.shiftDay(dt(28,18), by: -1, calendar: c) == dt(27,0), "Day browser goes back one calendar day")
+var midnightTask = Reminder()
+midnightTask.start = dt(28,0)
+midnightTask.rule = .once
+check(ReminderCalendar.dayEntries([midnightTask], day: dt(27,12), calendar: c).isEmpty, "Midnight task belongs only to next day")
+check(ReminderCalendar.dayEntries([midnightTask], day: dt(28,12), calendar: c).count == 1, "Midnight task included on correct day")

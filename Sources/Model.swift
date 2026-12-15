@@ -742,6 +742,14 @@ struct CalendarReminderEntry: Identifiable {
     var completed: Bool { reminder.completed[reminder.key(due)] != nil }
 }
 enum ReminderCalendar {
+    static func shiftDay(_ day: Date, by amount: Int, calendar c: Calendar = .current) -> Date? {
+        c.date(byAdding: .day, value: amount, to: c.startOfDay(for: day)).map { c.startOfDay(for: $0) }
+    }
+    static func dayEntries(_ reminders: [Reminder], day: Date, calendar c: Calendar = .current) -> [CalendarReminderEntry] {
+        let start = c.startOfDay(for: day)
+        guard let end = shiftDay(start, by: 1, calendar: c) else { return [] }
+        return entries(reminders, from: start, through: end.addingTimeInterval(-1), calendar: c)
+    }
     static func entries(_ reminders: [Reminder], from: Date, through: Date, calendar c: Calendar = .current) -> [CalendarReminderEntry] {
         reminders.flatMap { r -> [CalendarReminderEntry] in
             var dates = r.displayedOccurrences(from: from, through: through, calendar: c)

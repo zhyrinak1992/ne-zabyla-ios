@@ -306,6 +306,8 @@ struct HomeView: View {
     @State private var showNotebook = false
     @State private var showCalendar = false
     @State private var calendarDay = Calendar.current.startOfDay(for: Date())
+    // nil follows the real current day, including after midnight.
+    @State private var selectedHomeDay: Date? = nil
     @State private var addDate: Date? = nil
     @State private var historyToDelete: HistoryEntry?
     @State private var historyToRestore: HistoryEntry?
@@ -322,21 +324,47 @@ struct HomeView: View {
                 } else if showCalendar {
                     ReminderCalendarView(selectedDay: $calendarDay, onEdit: { draft = $0 }, onRestore: { historyToRestore = $0 })
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 14) {
-                            Text(showSections ? "Разделы" : Date.now.formatted(.dateTime.weekday(.wide).day().month(.wide)))
-                                .font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
-                            if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
-                            TimelineView(.periodic(from: .now, by: 30)) { context in
-                                dashboard(now: context.date)
-                            }
-                        }.padding(.horizontal, 22).padding(.vertical, 16)
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Color.clear.frame(height: 0).id("home-day-top")
+                                if showSections {
+                                    Text("Разделы").font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
+                                }
+                                if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
+                                TimelineView(.periodic(from: .now, by: 30)) { context in
+                                    if showSections {
+                                        dashboard(now: context.date)
+                                    } else {
+                                        let day = homeDay(now: context.date)
+                                        dayHeader(day, now: context.date)
+                                        if Calendar.current.isDate(day, inSameDayAs: context.date) {
+                                            dashboard(now: context.date)
+                                        } else {
+                                            browsedDay(day, now: context.date)
+                                        }
+                                    }
+                                }
+                            }.padding(.horizontal, 22).padding(.vertical, 16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
+                            guard !showSections, abs(value.translation.width) > 65,
+                                  abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
+                            shiftHomeDay(value.translation.width < 0 ? 1 : -1)
+                        })
+                        .onChange(of: selectedHomeDay) { _ in
+                            proxy.scrollTo("home-day-top", anchor: .top)
+                        }
                     }
                 }
             }.safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
-                    if !showSections && !showNotebook {
-                        Button { addDate = showCalendar ? calendarDay : nil; showAdd = true } label: {
+                    if !showSections && !showNotebook && (showCalendar || !isBrowsingPast) {
+                        Button {
+                            addDate = showCalendar ? calendarDay : selectedHomeDay
+                            showAdd = true
+                        } label: {
                             Label("Добавить", systemImage: "plus").font(typeface.font(.body, weight: .medium))
                                 .frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(palette.buttonText)
                                 .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
@@ -348,6 +376,7 @@ struct HomeView: View {
                             showNotebook = false
                             showSections = false
                             showCalendar = false
+                            resetHomeDay()
                         }
                         navigationItem("Календарь", symbol: "calendar", selected: showCalendar) {
                             showNotebook = false
@@ -390,7 +419,7 @@ struct HomeView: View {
             Text("Все записи «\(entry.title)» будут удалены безвозвратно.")
         }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, даже если все дела выполнены. Не повторяет сами дела. Положение общей стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.12").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, даже если все дела выполнены. Не повторяет сами дела. Положение общей стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.13").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
@@ -401,6 +430,113 @@ struct HomeView: View {
                 .foregroundStyle(selected ? ink : accent)
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }
+    private func homeDay(now: Date = Date()) -> Date {
+        Calendar.current.startOfDay(for: selectedHomeDay ?? now)
+    }
+
+    private var isBrowsingPast: Bool {
+        homeDay() < Calendar.current.startOfDay(for: Date())
+    }
+
+    private func resetHomeDay() {
+        withAnimation(.easeInOut(duration: 0.18)) {
+            selectedHomeDay = nil
+            expandedToday = nil
+        }
+    }
+
+    private func shiftHomeDay(_ amount: Int) {
+        let c = Calendar.current
+        guard let day = ReminderCalendar.shiftDay(homeDay(), by: amount, calendar: c) else { return }
+        withAnimation(.easeInOut(duration: 0.18)) {
+            selectedHomeDay = c.isDateInToday(day) ? nil : day
+            expandedToday = nil
+        }
+    }
+
+    private func dayHeader(_ day: Date, now: Date) -> some View {
+        let c = Calendar.current
+        let isToday = c.isDate(day, inSameDayAs: now)
+        return VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                Button { shiftHomeDay(-1) } label: {
+                    Image(systemName: "chevron.left").font(.system(size: 17, weight: .medium))
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel("Предыдущий день")
+                Spacer(minLength: 0)
+                Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide).year()))
+                    .font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 0)
+                Button { shiftHomeDay(1) } label: {
+                    Image(systemName: "chevron.right").font(.system(size: 17, weight: .medium))
+                        .frame(width: 44, height: 44)
+                }.accessibilityLabel("Следующий день")
+            }.buttonStyle(.plain).foregroundStyle(accent)
+            if !isToday {
+                Button { resetHomeDay() } label: {
+                    Label("Вернуться к сегодня", systemImage: "arrow.uturn.backward")
+                        .font(typeface.font(.caption)).foregroundStyle(accent)
+                        .padding(.vertical, 6).padding(.horizontal, 12)
+                        .background(accent.opacity(0.08), in: Capsule())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func browsedDay(_ day: Date, now: Date) -> some View {
+        let entries = ReminderCalendar.dayEntries(store.reminders, day: day)
+        let past = day < Calendar.current.startOfDay(for: now)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(past ? "Дела за этот день" : "Запланировано").font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
+            if entries.isEmpty {
+                Text("На этот день ничего не запланировано.").font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                    .padding(.vertical, 8)
+            }
+            ForEach(entries) { entry in
+                browsedDayRow(entry, now: now)
+            }
+        }
+    }
+
+    private func browsedDayRow(_ entry: CalendarReminderEntry, now: Date) -> some View {
+        let r = entry.reminder
+        let icon = r.resolvedIcon
+        let mark = r.completed[r.key(entry.due)]
+        return HStack(spacing: 7) {
+            VStack(spacing: 5) {
+                Text(entry.date.formatted(date: .omitted, time: .shortened))
+                    .font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(accent)
+                    .monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                Circle().fill(icon.tint.opacity(0.65)).frame(width: 5, height: 5)
+            }.frame(width: 44)
+            HStack(spacing: 8) {
+                ReminderIconTile(icon: icon, size: 36)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(r.title).font(typeface.font(.body, weight: .regular)).foregroundStyle(ink)
+                        .strikethrough(entry.completed).fixedSize(horizontal: false, vertical: true)
+                    Text(r.repeatCaption).font(typeface.font(.caption)).foregroundStyle(.secondary)
+                    if let mark {
+                        Text("Выполнено · " + mark.formatted(date: .abbreviated, time: .shortened))
+                            .font(typeface.font(.caption2)).foregroundStyle(accent)
+                    } else {
+                        Text(!r.enabled ? "Отключено" : entry.date < now ? "Нет отметки" : "Запланировано")
+                            .font(typeface.font(.caption2)).foregroundStyle(.secondary)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: entry.completed ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 21, weight: .regular))
+                    .foregroundStyle(accent.opacity(entry.completed ? 1 : 0.45))
+                    .frame(width: 36, height: 44).accessibilityHidden(true)
+            }.padding(.leading, 11).padding(.vertical, 10)
+                .background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 17))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(icon.tint.opacity(0.45)).frame(width: 3).padding(.vertical, 12)
+                }
+        }.accessibilityElement(children: .combine)
+    }
+
     private func sortDate(_ r: Reminder) -> Date { store.activeDue(r) ?? store.nextDue(r) ?? .distantFuture }
     private func newReminder() -> Reminder {
         var r = Reminder()
