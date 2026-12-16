@@ -88,34 +88,55 @@ import EventKit
         }
         Task { await replan() }
     }
-    // A single independent repeating request, never a copy of a real task.
-    // Keep an unchanged trigger so reopening the app does not restart the half-hour interval.
-    private func reconcileHourlyRefresh(_ existing: [UNNotificationRequest]) async {
-        guard hourlyStackRefresh else {
-            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
+    // One service request: repeat only while an actionable occurrence is open.
+    // When idle, optionally reserve one follow-up to the next real alert.
+    private func reconcileHourlyRefresh(_ existing: [UNNotificationRequest], plan: [PlannedNotice]) async {
+        let now = Date()
+        let nextFire = plan.first(where: { $0.fire > now })?.fire
+        let mode = StackRefreshMode.resolve(reminders, enabled: hourlyStackRefresh && remindersReadable, now: now, nextFire: nextFire)
+        if mode != .repeating {
             center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+        }
+        if mode == .off {
+            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
             return
         }
         if let old = existing.first(where: { $0.identifier == hourlyRefreshID }),
            let trigger = old.trigger as? UNTimeIntervalNotificationTrigger,
-           trigger.repeats, trigger.timeInterval == 1800,
            old.content.sound == nil,
            old.content.threadIdentifier == NotificationGrouping.threadID,
-           old.content.interruptionLevel == .active { return }
+           old.content.interruptionLevel == .active {
+            switch mode {
+            case .repeating:
+                if trigger.repeats, trigger.timeInterval == 1800 { return }
+            case .waiting(let fire):
+                if !trigger.repeats, let oldFire = trigger.nextTriggerDate(),
+                   abs(oldFire.timeIntervalSince(fire)) < 2 { return }
+            case .off: break
+            }
+        }
         let content = UNMutableNotificationContent()
         content.title = "Не забыла?"
         content.body = "Твои напоминания здесь."
         content.sound = nil
         content.interruptionLevel = .active
         content.threadIdentifier = NotificationGrouping.threadID
-        let trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)
+        let trigger: UNTimeIntervalNotificationTrigger
+        switch mode {
+        case .repeating:
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)
+        case .waiting(let fire):
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, fire.timeIntervalSinceNow), repeats: false)
+        case .off: return
+        }
         do {
             try await center.add(UNNotificationRequest(identifier: hourlyRefreshID, content: content, trigger: trigger))
         } catch {
             warning = "Не удалось настроить тихое обновление: " + error.localizedDescription
         }
-        // The switch may have changed while add() was suspended.
-        if !hourlyStackRefresh {
+        // Changes during add() invalidate the previous decision; the dirty loop
+        // will reconcile from fresh data. Never leave an obsolete repeat running.
+        if dirty || !hourlyStackRefresh {
             center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
             center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
         }
@@ -400,7 +421,7 @@ import EventKit
                 if dirty { break }
             }
             if dirty { continue }
-            await reconcileHourlyRefresh(existing)
+            await reconcileHourlyRefresh(existing, plan: plan)
             if dirty { continue }
             let pending = await center.pendingNotificationRequests()
             if dirty { continue }

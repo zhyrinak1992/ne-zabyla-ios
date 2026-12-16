@@ -600,3 +600,37 @@ check(loadedBasket.items.map(\.id) == [eggsID] && loadedBasket.items.first?.name
 loadedBasket.remove(eggsID)
 check(loadedBasket.items.isEmpty, "Delete individual purchase")
 check(ShoppingList.preferenceKey != ThoughtNotebook.preferenceKey && ShoppingList.preferenceKey != "reminders.v1", "Shopping storage isolated")
+
+
+// Stop the independent stack heartbeat when the final actionable reminder is done.
+var refreshTask = Reminder()
+refreshTask.title = "Refresh task"
+refreshTask.start = dt(27,8)
+refreshTask.rule = .once
+refreshTask.automaticRetry = false
+let refreshDue = dt(27,8)
+let refreshNow = dt(27,8,1)
+check(StackRefreshMode.resolve([], enabled: true, now: refreshNow, nextFire: nil, calendar: c) == .off, "Empty list stops heartbeat")
+check(StackRefreshMode.resolve([refreshTask], enabled: true, now: refreshNow, nextFire: nil, calendar: c) == .repeating, "An open due single-alert task keeps heartbeat")
+check(StackRefreshMode.resolve([refreshTask], enabled: false, now: refreshNow, nextFire: nil, calendar: c) == .off, "Disabled switch stops heartbeat")
+check(StackRefreshMode.resolve([refreshTask], enabled: true, now: dt(27,7), nextFire: refreshDue, calendar: c) == .waiting(dt(27,8,30)), "Future task reserves only one silent follow-up")
+var refreshSecond = refreshTask
+refreshSecond.id = UUID()
+check(refreshTask.applyAction(due: refreshDue, now: refreshNow, snooze: false, calendar: c), "Complete first task")
+check(StackRefreshMode.resolve([refreshTask, refreshSecond], enabled: true, now: refreshNow, nextFire: nil, calendar: c) == .repeating, "One remaining open task preserves heartbeat")
+check(refreshSecond.applyAction(due: refreshDue, now: refreshNow, snooze: false, calendar: c), "Complete last task")
+check(StackRefreshMode.resolve([refreshTask, refreshSecond], enabled: true, now: refreshNow, nextFire: nil, calendar: c) == .off, "Completion of last task stops heartbeat")
+var refreshDaily = Reminder()
+refreshDaily.start = refreshDue
+refreshDaily.rule = .daily
+refreshDaily.medication = true
+check(refreshDaily.applyAction(due: refreshDue, now: refreshNow, snooze: false, calendar: c), "Complete current daily occurrence")
+let refreshTomorrow = dt(28,8)
+check(StackRefreshMode.resolve([refreshDaily], enabled: true, now: refreshNow, nextFire: refreshTomorrow, calendar: c) == .waiting(dt(28,8,30)), "Daily completion pauses until next occurrence")
+check(StackRefreshMode.resolve([refreshDaily], enabled: true, now: dt(28,8,1), nextFire: nil, calendar: c) == .repeating, "New daily occurrence restarts heartbeat")
+var refreshSnoozed = Reminder()
+refreshSnoozed.start = refreshDue
+refreshSnoozed.snoozed[refreshSnoozed.key(refreshDue)] = dt(27,9)
+check(StackRefreshMode.resolve([refreshSnoozed], enabled: true, now: refreshNow, nextFire: dt(27,9), calendar: c) == .waiting(dt(27,9,30)), "Snoozed task pauses heartbeat")
+refreshSnoozed.enabled = false
+check(StackRefreshMode.resolve([refreshSnoozed], enabled: true, now: dt(27,10), nextFire: nil, calendar: c) == .off, "Disabled task does not keep heartbeat")

@@ -526,6 +526,26 @@ struct ShoppingList: Codable, Equatable {
     mutating func remove(_ id: UUID) { items.removeAll { $0.id == id } }
     mutating func clearPurchased() { items.removeAll { $0.purchased } }
 }
+// The stack heartbeat is independent from individual task retries.
+enum StackRefreshMode: Equatable {
+    case off
+    case repeating
+    case waiting(Date)
+    static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, nextFire: Date?, calendar c: Calendar = .current) -> Self {
+        guard enabled else { return .off }
+        let hasOpen = reminders.contains { r in
+            guard r.enabled, !r.archived else { return false }
+            return r.openOccurrences(at: now, calendar: c).contains { due in
+                (r.snoozed[r.key(due)] ?? r.displayDate(due, calendar: c)) <= now
+            }
+        }
+        if hasOpen { return .repeating }
+        // A closed app cannot start a repeating timer on delivery of a local alert.
+        // Reserve only one silent follow-up for the next planned real alert.
+        if let nextFire, nextFire > now { return .waiting(nextFire.addingTimeInterval(1800)) }
+        return .off
+    }
+}
 // Only delivered retries of the same occurrence are duplicates.
 struct DeliveredNoticeStamp {
     let identifier: String

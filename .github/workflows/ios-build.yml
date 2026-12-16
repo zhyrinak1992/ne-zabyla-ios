@@ -91,7 +91,12 @@ jobs:
           assert "categoryIdentifier =" not in refresh
           assert "content.userInfo =" not in refresh
           assert "$0 != testID && $0 != hourlyRefreshID && !wanted.contains($0)" in app
-          assert "await reconcileHourlyRefresh(existing)" in app
+          assert "await reconcileHourlyRefresh(existing, plan: plan)" in app
+          assert "StackRefreshMode.resolve(reminders" in refresh
+          assert "if mode == .off" in refresh
+          assert "removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])" in refresh
+          assert "removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])" in refresh
+          assert "repeats: false" in refresh
           assert "let plan = Planner.plan(snapshot, now: Date())" in app
           assert "requestFullAccessToReminders" not in app
           assert "requestAccess(to: .reminder)" not in app
@@ -146,8 +151,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.14"
-              assert info["CFBundleVersion"] == "44"
+              assert info["CFBundleShortVersionString"] == "0.10.15"
+              assert info["CFBundleVersion"] == "45"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
