@@ -204,40 +204,127 @@ private struct AppearanceSettings: View {
     }
 }
 
-// Reuse the exact corner illustrations from the native launch screen.
-// A fixed backdrop, independent of scrolling and excluded from accessibility.
-private struct BrandBackground: View {
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
-    private var palette: Palette { theme.palette }
-    private var paper: Color { palette.paper }
-    private var ink: Color { palette.ink }
-    private var accent: Color { palette.accent }
+// A small, original eucalyptus illustration, drawn in normalized local
+// coordinates so it stays sharp and keeps its proportions on every iPhone.
+private struct EucalyptusSprig: View {
+    let tint: Color
+    private struct Leaf {
+        let base: CGPoint
+        let tip: CGPoint
+        let breadth: CGFloat
+        let opacity: Double
+
+        init(_ bx: CGFloat, _ by: CGFloat, _ tx: CGFloat, _ ty: CGFloat, _ breadth: CGFloat, _ opacity: Double) {
+            self.base = CGPoint(x: bx, y: by)
+            self.tip = CGPoint(x: tx, y: ty)
+            self.breadth = breadth
+            self.opacity = opacity
+        }
+    }
+
+    private let leaves: [Leaf] = [
+        Leaf(48, 219, 9, 176, 15, 0.30),
+        Leaf(54, 203, 112, 167, 19, 0.34),
+        Leaf(65, 173, 16, 136, 18, 0.35),
+        Leaf(73, 151, 133, 111, 20, 0.31),
+        Leaf(77, 120, 35, 83, 16, 0.35),
+        Leaf(74, 92, 119, 49, 17, 0.31),
+        Leaf(66, 66, 24, 39, 13, 0.32),
+        Leaf(57, 34, 52, 4, 9, 0.34)
+    ]
+
+    var body: some View {
+        Canvas { context, size in
+            let scale = min(size.width / 148, size.height / 252)
+            guard scale > 0 else { return }
+            let xOffset = (size.width - 148 * scale) / 2
+            let yOffset = (size.height - 252 * scale) / 2
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                CGPoint(x: xOffset + x * scale, y: yOffset + y * scale)
+            }
+            var stem = Path()
+            stem.move(to: point(35, 250))
+            stem.addCurve(to: point(77, 120), control1: point(53, 206), control2: point(79, 156))
+            stem.addCurve(to: point(54, 14), control1: point(77, 81), control2: point(61, 43))
+            context.stroke(stem, with: .color(tint.opacity(0.52)),
+                           style: StrokeStyle(lineWidth: 1.5 * scale, lineCap: .round))
+
+            for leaf in leaves {
+                let dx = leaf.tip.x - leaf.base.x
+                let dy = leaf.tip.y - leaf.base.y
+                let length = sqrt(dx * dx + dy * dy)
+                guard length > 0 else { continue }
+                let nx = -dy / length
+                let ny = dx / length
+                func leafPoint(_ along: CGFloat, _ across: CGFloat) -> CGPoint {
+                    point(leaf.base.x + dx * along + nx * across,
+                          leaf.base.y + dy * along + ny * across)
+                }
+                let b = leaf.breadth
+                var blade = Path()
+                blade.move(to: leafPoint(0, 0))
+                blade.addCurve(to: leafPoint(1, 0),
+                               control1: leafPoint(0.14, b * 1.28),
+                               control2: leafPoint(0.91, b * 1.10))
+                blade.addCurve(to: leafPoint(0, 0),
+                               control1: leafPoint(1.03, -b * 1.10),
+                               control2: leafPoint(0.19, -b * 1.14))
+                blade.closeSubpath()
+                context.fill(blade, with: .color(tint.opacity(leaf.opacity)))
+                context.stroke(blade, with: .color(tint.opacity(0.16)),
+                               style: StrokeStyle(lineWidth: 0.65 * scale, lineJoin: .round))
+                var vein = Path()
+                vein.move(to: leafPoint(0, 0))
+                vein.addQuadCurve(to: leafPoint(0.83, 0), control: leafPoint(0.43, b * 0.12))
+                context.stroke(vein, with: .color(tint.opacity(0.26)),
+                               style: StrokeStyle(lineWidth: 0.65 * scale, lineCap: .round))
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+// Corners only: keep the calendar, cards and navigation in their original
+// positions, and follow the selected appearance palette without new settings.
+private struct BotanicalBackdrop: View {
+    let palette: Palette
 
     var body: some View {
         GeometryReader { geo in
-            let topWidth = min(160.0, geo.size.width * 0.41)
-            let bottomWidth = min(270.0, geo.size.width * 0.69)
+            let topWidth = min(116.0, geo.size.width * 0.31)
+            let bottomWidth = min(150.0, geo.size.width * 0.40)
+            let bottomInset = min(112.0, geo.size.height * 0.14)
             ZStack {
-                paper
-                Image("LaunchTop")
-                    .renderingMode(.template)
-                    .resizable()
-                    .foregroundStyle(palette.shape)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: topWidth)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Image("LaunchBottom")
-                    .renderingMode(.template)
-                    .resizable()
-                    .foregroundStyle(palette.shape)
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: bottomWidth)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                palette.paper
+                LinearGradient(colors: [palette.paper.opacity(0), palette.shape.opacity(0.24)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                EucalyptusSprig(tint: palette.accent)
+                    .frame(width: topWidth, height: topWidth * 252 / 148)
+                    .rotationEffect(.degrees(174))
+                    .opacity(0.66)
+                    .offset(x: 12, y: -8)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                EucalyptusSprig(tint: palette.accent)
+                    .frame(width: bottomWidth, height: bottomWidth * 252 / 148)
+                    .rotationEffect(.degrees(-13))
+                    .offset(x: -13, y: 3)
+                    .padding(.bottom, bottomInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
             }
+            .clipped()
         }
-        .ignoresSafeArea(.container)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+}
+
+// A fixed backdrop, independent of scrolling and excluded from accessibility.
+private struct BrandBackground: View {
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    var body: some View {
+        BotanicalBackdrop(palette: theme.palette)
+            .ignoresSafeArea(.container)
     }
 }
 // Continue the system launch artwork without blocking notification handling.
@@ -251,21 +338,7 @@ struct BrandedSplashView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                paper
-                Image("LaunchTop")
-                    .renderingMode(.template)
-                    .resizable()
-                    .foregroundStyle(palette.shape)
-                    .scaledToFit()
-                    .frame(width: 160, height: 190)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                Image("LaunchBottom")
-                    .renderingMode(.template)
-                    .resizable()
-                    .foregroundStyle(palette.shape)
-                    .scaledToFit()
-                    .frame(width: 270, height: 190)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                BotanicalBackdrop(palette: palette)
                 VStack(spacing: 14) {
                     Image(theme.markName)
                         .resizable()
@@ -434,7 +507,7 @@ struct HomeView: View {
         }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
         .sheet(item: $dateDraft) { entry in ReminderEditor(reminder: entry.reminder, editing: true, focusDate: entry.due) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, пока есть невыполненные дела, срок которых наступил. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.16").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, пока есть невыполненные дела, срок которых наступил. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.17").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
     private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
