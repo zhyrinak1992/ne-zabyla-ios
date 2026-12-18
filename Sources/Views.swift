@@ -363,6 +363,76 @@ struct BrandedSplashView: View {
         .ignoresSafeArea()
     }
 }
+// One consistent, fine outline weight for the six navigation destinations.
+// The feather is original app artwork, rather than a font-dependent symbol.
+private enum NavigationGlyph: Shape {
+    case today, calendar, sections, shopping, thoughts, settings
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        func move(_ x: CGFloat, _ y: CGFloat) { p.move(to: CGPoint(x: x, y: y)) }
+        func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: CGPoint(x: x, y: y)) }
+        func curve(_ x: CGFloat, _ y: CGFloat, _ x1: CGFloat, _ y1: CGFloat, _ x2: CGFloat, _ y2: CGFloat) {
+            p.addCurve(to: CGPoint(x: x, y: y), control1: CGPoint(x: x1, y: y1), control2: CGPoint(x: x2, y: y2))
+        }
+        switch self {
+        case .today:
+            move(2.5, 10.1); line(12, 2.8); line(21.5, 10.1)
+            move(5, 9.0); line(5, 20.0); curve(6.7, 21.3, 5, 20.9, 5.8, 21.3)
+            line(10, 21.3); line(10, 15.0); line(14, 15.0); line(14, 21.3); line(17.3, 21.3)
+            curve(19, 20, 18.2, 21.3, 19, 20.9); line(19, 9)
+        case .calendar:
+            p.addRoundedRect(in: CGRect(x: 3.2, y: 5.4, width: 17.6, height: 15.6),
+                             cornerSize: CGSize(width: 2, height: 2))
+            move(7.5, 2.8); line(7.5, 7.3)
+            move(16.5, 2.8); line(16.5, 7.3)
+            move(3.2, 10.0); line(20.8, 10.0)
+            for y in [13.7, 17.2] as [CGFloat] {
+                for x in [7.3, 12, 16.7] as [CGFloat] {
+                    move(x - 0.6, y); line(x + 0.6, y)
+                }
+            }
+        case .sections:
+            move(5.1, 7.7); line(5.1, 5.7); curve(6.8, 4.1, 5.1, 4.7, 5.8, 4.1)
+            line(11, 4.1); line(13.3, 6.4); line(20.0, 6.4)
+            curve(21.7, 8.1, 21, 6.4, 21.7, 7.1); line(21.7, 17.2)
+            move(3.0, 8.0); line(8.0, 8.0); line(10.2, 10.2); line(17.8, 10.2)
+            curve(19.3, 11.7, 18.8, 10.2, 19.3, 10.7)
+            line(19.3, 19.0); curve(17.7, 20.6, 19.3, 20, 18.8, 20.6)
+            line(3.8, 20.6); curve(2.2, 19.0, 2.9, 20.6, 2.2, 20)
+            line(2.2, 9.0); curve(3.0, 8.0, 2.2, 8.4, 2.5, 8.0); p.closeSubpath()
+        case .shopping:
+            move(5.2, 7.7); line(18.8, 7.7)
+            curve(20.0, 9.0, 19.5, 7.7, 20.0, 8.3); line(20.8, 19.0)
+            curve(19.1, 21.1, 21.0, 20.2, 20.1, 21.1)
+            line(4.9, 21.1); curve(3.2, 19.0, 3.9, 21.1, 3.0, 20.2)
+            line(4.0, 9.0); curve(5.2, 7.7, 4.0, 8.3, 4.5, 7.7); p.closeSubpath()
+            move(8.1, 9.6); line(8.1, 6.2)
+            curve(12.0, 2.8, 8.1, 4.1, 9.8, 2.8)
+            curve(15.9, 6.2, 14.2, 2.8, 15.9, 4.1); line(15.9, 9.6)
+        case .thoughts:
+            // Rounded quill, a tapered tip and a simple central shaft.
+            move(7.0, 18.2)
+            curve(6.5, 12.1, 5.5, 16.2, 5.4, 14.0)
+            curve(12.7, 4.8, 8.2, 8.8, 10.0, 6.0)
+            curve(20.8, 3.0, 15.5, 3.4, 18.8, 2.9)
+            curve(19.0, 10.9, 20.9, 5.5, 20.2, 8.4)
+            curve(12.8, 17.6, 17.0, 14.3, 15.3, 16.4)
+            curve(7.0, 18.2, 10.7, 18.9, 8.8, 19.1); p.closeSubpath()
+            move(3.6, 21.2); line(16.9, 7.3)
+            move(9.8, 14.8); line(9.3, 10.6)
+            move(12.8, 11.5); line(17.0, 11.6)
+        case .settings:
+            for (y, x) in [(6.0, 8.0), (12.0, 16.0), (18.0, 10.5)] as [(CGFloat, CGFloat)] {
+                move(3.0, y); line(x - 2.0, y)
+                move(x + 2.0, y); line(21.0, y)
+                p.addEllipse(in: CGRect(x: x - 2.0, y: y - 2.0, width: 4.0, height: 4.0))
+            }
+        }
+        return p.applying(CGAffineTransform(a: rect.width / 24, b: 0, c: 0, d: rect.height / 24, tx: rect.minX, ty: rect.minY))
+    }
+}
+
 struct HomeView: View {
     @AppStorage(DailyDelight.preferenceKey) private var dailyDelight = true
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
@@ -449,38 +519,38 @@ struct HomeView: View {
                     }
                     Divider().overlay(accent.opacity(0.10))
                     HStack(spacing: 4) {
-                        navigationItem("Сегодня", symbol: "house", selected: !showSections && !showNotebook && !showCalendar && !showShopping) {
+                        navigationItem("Сегодня", symbol: .today, selected: !showSections && !showNotebook && !showCalendar && !showShopping) {
                             showShopping = false
                             showNotebook = false
                             showSections = false
                             showCalendar = false
                             resetHomeDay()
                         }
-                        navigationItem("Календарь", symbol: "calendar", selected: showCalendar) {
+                        navigationItem("Календарь", symbol: .calendar, selected: showCalendar) {
                             showShopping = false
                             showNotebook = false
                             showSections = false
                             showCalendar = true
                         }
-                        navigationItem("Разделы", symbol: "square.grid.2x2", selected: showSections && !showNotebook && !showShopping) {
+                        navigationItem("Разделы", symbol: .sections, selected: showSections && !showNotebook && !showShopping) {
                             showShopping = false
                             showNotebook = false
                             showCalendar = false
                             showSections = true
                         }
-                        navigationItem("Покупки", symbol: "basket", selected: showShopping) {
+                        navigationItem("Покупки", symbol: .shopping, selected: showShopping) {
                             showNotebook = false
                             showSections = false
                             showCalendar = false
                             showShopping = true
                         }
-                        navigationItem("Мысли", symbol: "note.text", selected: showNotebook) {
+                        navigationItem("Мысли", symbol: .thoughts, selected: showNotebook) {
                             showShopping = false
                             showSections = false
                             showCalendar = false
                             showNotebook = true
                         }.accessibilityLabel("Выгрузить из головы")
-                        navigationItem("Настройки", symbol: "gearshape", selected: false) { showSettings = true }
+                        navigationItem("Настройки", symbol: .settings, selected: false) { showSettings = true }
                     }.buttonStyle(.plain)
                 }.padding(.horizontal, 24).padding(.top, 8).padding(.bottom, 4)
                     .background(paper.opacity(0.94))
@@ -507,12 +577,14 @@ struct HomeView: View {
         }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
         .sheet(item: $dateDraft) { entry in ReminderEditor(reminder: entry.reminder, editing: true, focusDate: entry.due) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, пока есть невыполненные дела, срок которых наступил. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.17").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Одно общее уведомление без звука каждые 30 минут, пока есть невыполненные дела, срок которых наступил. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия 0.10.18").foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
-    private func navigationItem(_ title: String, symbol: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func navigationItem(_ title: String, symbol: NavigationGlyph, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                Image(systemName: symbol).font(.system(size: 18, weight: selected ? .medium : .regular))
+                symbol.stroke(style: StrokeStyle(lineWidth: selected ? 1.55 : 1.35, lineCap: .round, lineJoin: .round))
+                    .frame(width: 20, height: 20)
+                    .accessibilityHidden(true)
                 Text(title).font(typeface.font(.caption)).lineLimit(1).minimumScaleFactor(0.75)
             }.frame(maxWidth: .infinity, minHeight: 44)
                 .foregroundStyle(selected ? ink : accent)

@@ -502,7 +502,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                 .preferredColorScheme(.light)
                 .task(id: phase) {
                     guard phase == .active, showSplash else { return }
-                    do { try await Task.sleep(nanoseconds: 5_000_000_000) } catch { return }
+                    do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
                     guard !Task.isCancelled else { return }
                     withAnimation(.easeOut(duration: 0.25)) { showSplash = false }
                 }
