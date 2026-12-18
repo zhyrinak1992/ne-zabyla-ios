@@ -634,3 +634,62 @@ refreshSnoozed.snoozed[refreshSnoozed.key(refreshDue)] = dt(27,9)
 check(StackRefreshMode.resolve([refreshSnoozed], enabled: true, now: refreshNow, nextFire: dt(27,9), calendar: c) == .waiting(dt(27,9,30)), "Snoozed task pauses heartbeat")
 refreshSnoozed.enabled = false
 check(StackRefreshMode.resolve([refreshSnoozed], enabled: true, now: dt(27,10), nextFire: nil, calendar: c) == .off, "Disabled task does not keep heartbeat")
+
+
+// Date-specific notes and federal holiday exclusions preserve the recurrence anchor.
+func holidayDate(_ year: Int, _ month: Int, _ day: Int, _ hour: Int = 0, _ minute: Int = 0) -> Date {
+    c.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+}
+let dec29 = holidayDate(2026, 12, 29, 9)
+let dec30 = holidayDate(2026, 12, 30, 9)
+let dec31 = holidayDate(2026, 12, 31, 9)
+let jan11 = holidayDate(2027, 1, 11, 9)
+let jan12 = holidayDate(2027, 1, 12, 9)
+var cardTask = Reminder()
+cardTask.title = "РН карты"
+cardTask.start = dec29
+cardTask.rule = .weekdays
+cardTask.setNote("Пополнить на 70 000 ₽", on: dec30, calendar: c)
+check(cardTask.notificationBody(at: 0, occurrence: dec29, calendar: c) == cardTask.title, "Note does not appear on previous occurrence")
+check(cardTask.notificationBody(at: 0, occurrence: dec30, calendar: c).contains("70 000 ₽"), "Date note appears on initial alert")
+check(cardTask.notificationBody(at: 2, occurrence: dec30, calendar: c).contains("70 000 ₽"), "Retries retain exact occurrence note")
+check(!cardTask.notificationBody(at: 0, occurrence: jan11, calendar: c).contains("70 000"), "No note on later date")
+check(RussianHolidays.name(on: dec31, calendar: c) != nil && RussianHolidays.name(on: jan11, calendar: c) == nil, "New Year holiday spans both years and ends Jan 10")
+check(RussianHolidays.name(on: holidayDate(2027, 2, 22), calendar: c) != nil && RussianHolidays.isTransferredWorkday(holidayDate(2027, 2, 20), calendar: c), "February transfer")
+check(RussianHolidays.name(on: holidayDate(2027, 5, 3), calendar: c) != nil && RussianHolidays.name(on: holidayDate(2027, 5, 10), calendar: c) != nil, "May transfers")
+check(RussianHolidays.name(on: holidayDate(2027, 6, 14), calendar: c) != nil && RussianHolidays.name(on: holidayDate(2027, 11, 5), calendar: c) != nil, "June and November transfers")
+check(RussianHolidays.name(on: holidayDate(2027, 12, 31), calendar: c) != nil && RussianHolidays.name(on: holidayDate(2028, 3, 8), calendar: c) != nil, "December transfer and fixed future holiday")
+check(!cardTask.isSkipped(dec31, calendar: c), "Holiday exclusion is opt-in")
+cardTask.skipHolidays = true
+let holidayPlan = Planner.plan([cardTask], now: dec29.addingTimeInterval(-60), calendar: c)
+check(holidayPlan.contains { $0.occurrence == dec30 } && holidayPlan.contains { $0.occurrence == jan11 }, "Holiday plan schedules before and after break")
+check(holidayPlan.allSatisfy { !cardTask.isSuspended(on: $0.fire, calendar: c) && !cardTask.isSkipped($0.occurrence, calendar: c) }, "No notification from paused days or on paused dates")
+check(cardTask.displayedOccurrences(from: dec29, through: jan12, calendar: c) == [dec29, dec30, jan11, jan12], "Calendar excludes holidays and resumes schedule")
+check(cardTask.openOccurrences(at: holidayDate(2027, 1, 4, 12), calendar: c).isEmpty, "Previously overdue task is inactive during pause")
+cardTask.completed[cardTask.key(dec29)] = dec29
+cardTask.completed[cardTask.key(dec30)] = dec30
+check(cardTask.openOccurrences(at: jan11, calendar: c) == [jan11], "Skipped dates do not become overdue")
+cardTask.pausedPeriods = [ReminderPause(from: jan11, through: jan12, calendar: c)]
+check(cardTask.displayedOccurrences(from: jan11, through: holidayDate(2027, 1, 13, 9), calendar: c) == [holidayDate(2027, 1, 13, 9)], "Manual pause inclusive; resumes following day")
+let rereadCard = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(cardTask))
+check(rereadCard.skipHolidays && rereadCard.note(on: dec30, calendar: c) == "Пополнить на 70 000 ₽" && rereadCard.pausedPeriods == cardTask.pausedPeriods, "Exceptions and notes persist")
+var medHoliday = cardTask
+medHoliday.medication = true
+check(!medHoliday.isSkipped(dec31, calendar: c), "Medication unaffected even if old holiday preference exists")
+var retryHoliday = Reminder()
+retryHoliday.title = "Рабочее дело"
+retryHoliday.start = holidayDate(2026, 12, 30, 23, 50)
+retryHoliday.rule = .daily
+retryHoliday.automaticRetry = true
+retryHoliday.skipHolidays = true
+let retryHolidayPlan = Planner.plan([retryHoliday], now: retryHoliday.start.addingTimeInterval(-60), calendar: c)
+check(retryHolidayPlan.contains { $0.fire == retryHoliday.start } && retryHolidayPlan.allSatisfy { !retryHoliday.isSuspended(on: $0.fire, calendar: c) }, "Retries cannot spill into holidays")
+var manualSkip = Reminder()
+manualSkip.start = dec29
+manualSkip.rule = .daily
+manualSkip.pausedPeriods = [ReminderPause(from: dec30, through: dec30, calendar: c)]
+check(manualSkip.displayedOccurrences(from: dec29, through: dec31, calendar: c) == [dec29, dec31], "Skip exactly one occurrence")
+check(!manualSkip.applyAction(due: dec30, now: dec31, snooze: false, calendar: c), "Stale notification for skipped date rejected")
+check(manualSkip.allowedSnooze(dec30, calendar: c) == dec31, "Snoozes do not fire on skipped dates")
+let legacyCard = try! JSONDecoder().decode(Reminder.self, from: legacyData)
+check(!legacyCard.skipHolidays && legacyCard.dateNotes == nil && legacyCard.pausedPeriods == nil, "Old data retains unchanged schedule")

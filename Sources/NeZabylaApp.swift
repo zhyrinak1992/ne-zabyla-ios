@@ -400,7 +400,7 @@ import EventKit
                 content.title = "Не забыла?"
                 content.sound = notificationSound(tone)
                 content.interruptionLevel = .active
-                content.body = r.body(at: n.index, character: character, variant: variants[n.id])
+                content.body = r.notificationBody(at: n.index, occurrence: n.occurrence, character: character, variant: variants[n.id])
                 if !r.medication && r.rule != .once {
                     content.subtitle = r.displayDate(n.occurrence).formatted(date: .abbreviated, time: .shortened)
                 }
@@ -428,6 +428,15 @@ import EventKit
             let reminderRequests = pending.filter { $0.identifier != testID && $0.identifier != hourlyRefreshID }
             scheduledCount = reminderRequests.count
             lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
+            let delivered = await center.deliveredNotifications()
+            let obsolete = delivered.compactMap { notice -> String? in
+                let info = notice.request.content.userInfo
+                guard let raw = info["reminder"] as? String, let id = UUID(uuidString: raw),
+                      let due = info["due"] as? Double,
+                      let r = snapshot.first(where: { $0.id == id }) else { return nil }
+                return r.isSkipped(Date(timeIntervalSince1970: due)) || r.isSuspended(on: Date()) ? notice.request.identifier : nil
+            }
+            if !dirty && !obsolete.isEmpty { center.removeDeliveredNotifications(withIdentifiers: obsolete) }
             await cleanDeliveredDuplicates()
         }
     }
@@ -509,3 +518,4 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
     }
 }
+
