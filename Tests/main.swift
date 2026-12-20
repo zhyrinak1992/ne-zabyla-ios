@@ -693,3 +693,5 @@ check(!manualSkip.applyAction(due: dec30, now: dec31, snooze: false, calendar: c
 check(manualSkip.allowedSnooze(dec30, calendar: c) == dec31, "Snoozes do not fire on skipped dates")
 let legacyCard = try! JSONDecoder().decode(Reminder.self, from: legacyData)
 check(!legacyCard.skipHolidays && legacyCard.dateNotes == nil && legacyCard.pausedPeriods == nil, "Old data retains unchanged schedule")
+
+check(StackRefreshMode.openTitles([], now: refreshNow, calendar: c).isEmpty, "Empty summary has no tasks")

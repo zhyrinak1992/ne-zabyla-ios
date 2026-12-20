@@ -101,7 +101,13 @@ import EventKit
             center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
             return
         }
+        let titles = StackRefreshMode.openTitles(reminders, now: now)
+        let summaryTitle = titles.isEmpty ? "Не забыла?" : "Не забыла? · Осталось дел: \(titles.count)"
+        let summaryBody = titles.isEmpty ? "Проверь актуальные напоминания в приложении." :
+            titles.prefix(5).map { "○ " + $0 }.joined(separator: "\n") +
+            (titles.count > 5 ? "\nИ ещё \(titles.count - 5)" : "")
         if let old = existing.first(where: { $0.identifier == hourlyRefreshID }),
+           old.content.title == summaryTitle, old.content.body == summaryBody,
            let trigger = old.trigger as? UNTimeIntervalNotificationTrigger,
            old.content.sound == nil,
            old.content.threadIdentifier == NotificationGrouping.threadID,
@@ -116,8 +122,9 @@ import EventKit
             }
         }
         let content = UNMutableNotificationContent()
-        content.title = "Не забыла?"
-        content.body = "Твои напоминания здесь."
+        center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+        content.title = summaryTitle
+        content.body = summaryBody
         content.sound = nil
         content.interruptionLevel = .active
         content.threadIdentifier = NotificationGrouping.threadID

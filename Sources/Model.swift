@@ -630,6 +630,13 @@ enum StackRefreshMode: Equatable {
     case off
     case repeating
     case waiting(Date)
+    static func openTitles(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> [String] {
+        reminders.filter { r in
+            r.enabled && !r.archived && r.openOccurrences(at: now, calendar: c).contains { due in
+                (r.snoozed[r.key(due)] ?? r.displayDate(due, calendar: c)) <= now
+            }
+        }.map { $0.title }
+    }
     static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, nextFire: Date?, calendar c: Calendar = .current) -> Self {
         guard enabled else { return .off }
         let hasOpen = reminders.contains { r in
