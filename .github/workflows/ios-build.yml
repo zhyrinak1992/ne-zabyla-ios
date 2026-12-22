@@ -59,6 +59,13 @@ jobs:
               assert png[25] == 3 and b"tRNS" not in png
               assert png[png.index(b"IDAT"):] == b[b.index(b"IDAT"):]
               assert png != b
+          linen = (root / "AppIconLinen.appiconset/Icon.png").read_bytes()
+          assert linen[:8] == b"\x89PNG\r\n\x1a\n"
+          assert struct.unpack_from(">II", linen, 16) == (1024, 1024)
+          assert linen[25] == 3 and b"tRNS" not in linen
+          assert linen != b and linen[linen.index(b"IDAT"):] != b[b.index(b"IDAT"):]
+          assert linen == (root / "IconPreviewLinen.imageset/Icon.png").read_bytes()
+          assert (root / "LaunchMarkLinen.imageset/Mark.svg").is_file()
           launch = ET.parse("Sources/LaunchScreen.storyboard")
           assert not list(launch.iter("imageView")), "Static launch must not show a fixed theme"
           assert not list(launch.iter("label")), "Branding belongs to dynamic themed splash"
@@ -151,8 +158,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.21"
-              assert info["CFBundleVersion"] == "51"
+              assert info["CFBundleShortVersionString"] == "0.10.22"
+              assert info["CFBundleVersion"] == "52"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
@@ -174,7 +181,7 @@ jobs:
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
                   assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
-              assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow", "AppIconBeige"}, alternatives
+              assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow", "AppIconBeige", "AppIconLinen"}, alternatives
               for name, metadata in alternatives.items():
                   files = metadata.get("CFBundleIconFiles", [])
                   if files:
