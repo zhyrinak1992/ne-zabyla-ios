@@ -66,6 +66,13 @@ jobs:
           assert linen != b and linen[linen.index(b"IDAT"):] != b[b.index(b"IDAT"):]
           assert linen == (root / "IconPreviewLinen.imageset/Icon.png").read_bytes()
           assert (root / "LaunchMarkLinen.imageset/Mark.svg").is_file()
+          warm = (root / "AppIconWarmMorning.appiconset/Icon.png").read_bytes()
+          assert warm[:8] == b"\x89PNG\r\n\x1a\n"
+          assert struct.unpack_from(">II", warm, 16) == (1024, 1024)
+          assert warm[25] == 3 and b"tRNS" not in warm
+          assert warm != b and warm != linen
+          assert warm == (root / "IconPreviewWarmMorning.imageset/Icon.png").read_bytes()
+          assert (root / "LaunchMarkWarmMorning.imageset/Mark.svg").is_file()
           launch = ET.parse("Sources/LaunchScreen.storyboard")
           assert not list(launch.iter("imageView")), "Static launch must not show a fixed theme"
           assert not list(launch.iter("label")), "Branding belongs to dynamic themed splash"
@@ -85,6 +92,12 @@ jobs:
           assert "CODE_SIGN_ENTITLEMENTS" not in project
           assert "com.apple.TimeSensitiveNotifications" not in project
           assert ".timeSensitive" not in app
+          assert "case green, blue, pink, lilac, yellow, beige, linen, warmMorning" in views
+          assert 'navigationItem("Работа", symbol: .work, selected: showWork)' in views
+          assert 'if !showWork && !showSections && !showNotebook && !showShopping' in views
+          assert views.count("showWork = false") == 6
+          placeholder = views.split("private var workPlaceholder: some View", 1)[1].split("private func navigationItem", 1)[0]
+          assert "Раздел пока пуст" in placeholder and "Button" not in placeholder and "store." not in placeholder
           assert "testUrgency" not in views
           assert "allTimeSensitive" not in views
           assert "content.interruptionLevel = .active" in app
@@ -158,8 +171,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.22"
-              assert info["CFBundleVersion"] == "52"
+              assert info["CFBundleShortVersionString"] == "0.10.23"
+              assert info["CFBundleVersion"] == "53"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib
@@ -181,7 +194,7 @@ jobs:
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
                   assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
-              assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow", "AppIconBeige", "AppIconLinen"}, alternatives
+              assert set(alternatives) == {"AppIconBlue", "AppIconPink", "AppIconLilac", "AppIconYellow", "AppIconBeige", "AppIconLinen", "AppIconWarmMorning"}, alternatives
               for name, metadata in alternatives.items():
                   files = metadata.get("CFBundleIconFiles", [])
                   if files:
