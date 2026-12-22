@@ -298,7 +298,8 @@ struct Reminder: Codable, Identifiable {
         var skipped = skippedOccurrenceKeys ?? []
         skipped.insert(key(due))
         skippedOccurrenceKeys = skipped
-        occurrenceMoves?.removeValue(forKey: key(due))
+        let occurrenceKey = key(due)
+        occurrenceMoves?.removeValue(forKey: occurrenceKey)
         snoozed.removeValue(forKey: key(due))
         return true
     }
