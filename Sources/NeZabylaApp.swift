@@ -280,6 +280,32 @@ import EventKit
     }
     func save() { do { UserDefaults.standard.set(try JSONEncoder().encode(reminders), forKey: file) } catch { warning = "Не удалось сохранить данные." } }
     func upsert(_ r: Reminder) { if let i = reminders.firstIndex(where: { $0.id == r.id }) { reminders[i] = r } else { reminders.append(r) }; save(); Task { await authorizeAndPlan() } }
+    func saveMovedOccurrence(_ draft: Reminder, due: Date, target: Date) -> Bool {
+        guard remindersReadable, let i = reminders.firstIndex(where: { $0.id == draft.id }) else { return false }
+        let live = reminders[i]
+        guard live.completed[live.key(due)] == nil, live.matchesOccurrence(due), !live.isSkipped(due) else { return false }
+        var updated = draft
+        // Never overwrite completion or postponement state that may have changed
+        // while the editor was open.
+        updated.completed = live.completed
+        updated.completedDisplayDates = live.completedDisplayDates
+        updated.hiddenCompletionKeys = live.hiddenCompletionKeys
+        updated.skippedOccurrenceKeys = live.skippedOccurrenceKeys
+        updated.occurrenceMoves = live.occurrenceMoves
+        updated.snoozed = live.snoozed
+        guard updated.moveOccurrence(due, to: target, now: Date()) else { return false }
+        reminders[i] = updated
+        save()
+        dirty = true
+        let now = Date()
+        let prefix = draft.id.uuidString + "|" + updated.key(due) + "|"
+        Task {
+            let delivered = await center.deliveredNotifications()
+            center.removeDeliveredNotifications(withIdentifiers: delivered.filter { $0.date <= now && $0.request.identifier.hasPrefix(prefix) }.map { $0.request.identifier })
+            await authorizeAndPlan()
+        }
+        return true
+    }
     func remove(_ id: UUID) {
         reminders.removeAll { $0.id == id }
         save()
@@ -525,4 +551,5 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
     }
 }
+
 

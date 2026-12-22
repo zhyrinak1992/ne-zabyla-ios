@@ -695,3 +695,53 @@ let legacyCard = try! JSONDecoder().decode(Reminder.self, from: legacyData)
 check(!legacyCard.skipHolidays && legacyCard.dateNotes == nil && legacyCard.pausedPeriods == nil, "Old data retains unchanged schedule")
 
 check(StackRefreshMode.openTitles([], now: refreshNow, calendar: c).isEmpty, "Empty summary has no tasks")
+
+
+// A manual exception changes only an individual occurrence's date and time.
+var brushes50 = Reminder()
+brushes50.title = "Помыть кисти"
+brushes50.start = dt(28,9)
+brushes50.rule = .weeks
+brushes50.interval = 1
+brushes50.automaticRetry = false
+let original50 = brushes50.start
+let moved50 = dt(29,12)
+let following50 = original50.addingTimeInterval(7 * 86400)
+brushes50.setNote("Примечание этой даты", on: original50, calendar: c)
+check(brushes50.moveOccurrence(original50, to: moved50, now: dt(27,8), calendar: c), "50: move Saturday to Sunday")
+check(brushes50.start == original50 && brushes50.occurrences(from: original50, through: following50, calendar: c) == [original50, following50], "50: original Saturday cadence unchanged")
+check(brushes50.displayedOccurrences(from: original50, through: moved50.addingTimeInterval(-1), calendar: c).isEmpty, "50: original calendar date hidden")
+check(brushes50.displayedOccurrences(from: moved50, through: moved50, calendar: c) == [original50], "50: moved date visible with original key")
+let movePlan50 = Planner.plan([brushes50], now: dt(27,8), calendar: c)
+check(movePlan50.contains { $0.occurrence == original50 && $0.fire == moved50 } && movePlan50.contains { $0.occurrence == following50 && $0.fire == following50 }, "50: notifications moved independently")
+check(!movePlan50.contains { $0.fire == original50 }, "50: no old notification")
+check(brushes50.notificationBody(at: 0, occurrence: original50, calendar: c).contains("Примечание"), "50: occurrence note retained")
+check(!brushes50.applyAction(due: original50, now: original50, snooze: false, calendar: c), "50: stale action cannot complete before new date")
+check(brushes50.applyAction(due: original50, now: moved50, snooze: false, calendar: c), "50: complete moved occurrence")
+check(brushes50.completed[brushes50.key(following50)] == nil && brushes50.displayDate(original50, calendar: c) == moved50, "50: history keeps moved date and next occurrence open")
+let restored50 = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(brushes50))
+check(restored50.occurrenceMoves == brushes50.occurrenceMoves && restored50.completed == brushes50.completed, "50: exception persists with history")
+check(legacyCard.occurrenceMoves == nil, "50: old data decodes without migration")
+var early50 = Reminder()
+early50.start = original50
+early50.rule = .weeks
+early50.interval = 1
+let earlyTarget50 = dt(27,12)
+check(early50.moveOccurrence(original50, to: earlyTarget50, now: dt(27,8), calendar: c), "50: can move earlier")
+check(early50.openOccurrences(at: earlyTarget50, calendar: c) == [original50], "50: earlier date is actionable")
+check(Planner.plan([early50], now: dt(27,8), calendar: c).contains { $0.occurrence == original50 && $0.fire == earlyTarget50 }, "50: earlier alert scheduled")
+check(early50.applyAction(due: original50, now: earlyTarget50, snooze: false, calendar: c), "50: earlier date can be completed")
+var same50 = Reminder()
+same50.start = original50
+same50.rule = .weeks
+same50.interval = 1
+check(same50.moveOccurrence(original50, to: dt(28,15), now: dt(27,8), calendar: c) && same50.displayDate(original50, calendar: c) == dt(28,15), "50: same-day manual move visible")
+var trash50 = ShoppingList()
+check(trash50.add("Хлеб") && trash50.add("Молоко"), "50: shopping setup")
+let bread50 = trash50.pending[0].id
+let milk50 = trash50.pending[1].id
+check(trash50.toggle(bread50) && trash50.pending.map(\.id) == [milk50] && trash50.purchased.map(\.id) == [bread50], "50: check immediately moves to trash")
+check(trash50.toggle(bread50) && trash50.pending.count == 2, "50: restore preserves identity")
+check(trash50.toggle(bread50), "50: move back to trash")
+trash50.remove(bread50)
+check(trash50.purchased.isEmpty && trash50.pending.map(\.id) == [milk50], "50: permanent single deletion leaves active items")
