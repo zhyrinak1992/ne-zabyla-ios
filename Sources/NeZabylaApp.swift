@@ -322,6 +322,19 @@ import EventKit
         } else if existing != nil { remove(id) }
         return true
     }
+    @discardableResult
+    func moveWorkToTomorrow(_ id: UUID, due: Date) -> Bool {
+        guard remindersReadable, let index = reminders.firstIndex(where: { $0.id == id }) else { return false }
+        var next = reminders
+        guard next[index].moveWorkToTomorrow(due, now: Date()),
+              let encoded = try? JSONEncoder().encode(next) else { return false }
+        // Persist the live record, not a stale editor snapshot.
+        UserDefaults.standard.set(encoded, forKey: file)
+        reminders = next
+        // The work planner has no notifications; reconciliation retains personal alerts.
+        Task { await replan() }
+        return true
+    }
     func saveMovedOccurrence(_ draft: Reminder, due: Date, target: Date) -> Bool {
         guard remindersReadable, let i = reminders.firstIndex(where: { $0.id == draft.id }) else { return false }
         let live = reminders[i]

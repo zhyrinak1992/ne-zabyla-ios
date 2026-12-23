@@ -109,6 +109,8 @@ jobs:
           assert 'reminder.title = "Проверить заметку"' in app
           assert "WorkPlanner.personal(store.reminders)" in views
           assert 'WorkPlanner.overdue' in planner and 'WorkPlanner.monthEntries' in planner
+          assert 'Label("На завтра"' in planner and 'store.moveWorkToTomorrow(r.id, due: entry.due)' in planner
+          assert "func moveWorkToTomorrow" in app
           assert 'r.workPreference = true' in planner and 'r.automaticRetry = false' in planner
           assert 'await store.clearCompletedPersonalHistory()' in views
           assert 'if !reminder.isWork {' in views
@@ -192,8 +194,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.27"
-              assert info["CFBundleVersion"] == "57"
+              assert info["CFBundleShortVersionString"] == "0.10.28"
+              assert info["CFBundleVersion"] == "58"
               assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"

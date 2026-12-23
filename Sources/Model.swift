@@ -479,6 +479,35 @@ struct Reminder: Codable, Identifiable {
         }
         return true
     }
+    // A work task can be postponed before its scheduled hour as well as after
+    // it becomes overdue. Tomorrow is a calendar day, not "24 hours later".
+    @discardableResult
+    mutating func moveWorkToTomorrow(_ due: Date, now: Date, calendar c: Calendar = .current) -> Bool {
+        guard canCompleteWork(due, now: now, calendar: c),
+              let tomorrow = c.date(byAdding: .day, value: 1, to: c.startOfDay(for: now)) else { return false }
+        let currentDate = displayDate(due, calendar: c)
+        let clock = ClockTime(currentDate, calendar: c)
+        guard let target = c.date(bySettingHour: clock.hour, minute: clock.minute, second: 0, of: tomorrow),
+              c.isDate(target, inSameDayAs: tomorrow), target > now,
+              !isSuspended(on: target, calendar: c) else { return false }
+        if rule != .once {
+            return moveOccurrence(due, to: target, now: now, calendar: c)
+        }
+        // A one-off has no future recurrence: move its actual date and keep
+        // the date-specific note with it. Preserve any existing target note.
+        let oldKey = LocalDay.key(due, calendar: c)
+        let newKey = LocalDay.key(target, calendar: c)
+        if var notes = dateNotes, let oldNote = notes.removeValue(forKey: oldKey) {
+            if let existing = notes[newKey], !existing.isEmpty, existing != oldNote {
+                notes[newKey] = oldNote + "\n" + existing
+            } else { notes[newKey] = oldNote }
+            dateNotes = notes
+        }
+        start = target
+        snoozed.removeValue(forKey: key(due))
+        occurrenceMoves?.removeValue(forKey: key(due))
+        return true
+    }
     func canCompleteWork(_ due: Date, now: Date, calendar c: Calendar = .current) -> Bool {
         guard isWork, !medication, enabled, !archived, completed[key(due)] == nil,
               !isSkipped(due, calendar: c), !isSuspended(on: now, calendar: c),

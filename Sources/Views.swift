@@ -1226,6 +1226,7 @@ private struct WorkPlannerView: View {
     @State private var restoreEntry: CalendarReminderEntry?
     @State private var expandedPeriods: Set<Int> = [0, 1, 2]
     @State private var showTemplates = false
+    @State private var moveTomorrowError = false
 
     private var palette: Palette { theme.palette }
     private var calendar: Calendar { var c = Calendar.current; c.firstWeekday = 2; return c }
@@ -1289,6 +1290,11 @@ private struct WorkPlannerView: View {
             }
             Button("Отмена", role: .cancel) { restoreEntry = nil }
         } message: { _ in Text("Задача снова будет в списке невыполненных.") }
+        .alert("Не удалось перенести задачу", isPresented: $moveTomorrowError) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Проверь, что задача ещё не выполнена, а завтра не стоит пауза. При необходимости выбери другую дату в редакторе.")
+        }
     }
 
     private func add(on day: Date, now: Date) {
@@ -1453,9 +1459,18 @@ private struct WorkPlannerView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 7).frame(minHeight: 44)
             }.buttonStyle(.plain).disabled(r.archived)
             if !r.archived {
-                Button { editEntry = entry } label: {
+                Menu {
+                    if !entry.completed && canComplete {
+                        Button {
+                            if !store.moveWorkToTomorrow(r.id, due: entry.due) { moveTomorrowError = true }
+                        } label: { Label("На завтра", systemImage: "calendar.badge.clock") }
+                    }
+                    Button { editEntry = entry } label: {
+                        Label("Редактировать", systemImage: "pencil")
+                    }
+                } label: {
                     Image(systemName: "ellipsis").foregroundStyle(palette.accent).frame(width: 32, height: 44)
-                }.buttonStyle(.plain).accessibilityLabel("Редактировать задачу")
+                }.buttonStyle(.plain).accessibilityLabel("Действия с задачей")
             }
         }.padding(.trailing, 4).background(entry.completed && theme.isWarm ? theme.finishedCard : theme.panel, in: RoundedRectangle(cornerRadius: 11))
     }

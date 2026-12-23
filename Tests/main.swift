@@ -830,3 +830,38 @@ check(plan57.contains { $0.reminderID == repeat57.id && $0.fire == dt(28,8) } &&
 check(plan57.contains { $0.reminderID == pending57.id } && plan57.contains { $0.reminderID == note57.id }, "57: unfinished personal and note reminders unchanged")
 check(cleaned57.first { $0.id == work55.id }?.completed == work55.completed, "57: work completion history unaffected")
 check(CompletedHistoryCleanup.clearPersonal(cleaned57).count == cleaned57.count, "57: cleanup idempotent")
+
+// 58: quick next-day move from the Work planner only.
+var move58 = Reminder()
+move58.title = "Сверка"; move58.workPreference = true
+move58.start = dt(27,15); move58.rule = .daily; move58.workNote = "Касса"
+move58.setNote("Примечание пятницы", on: dt(27,15), calendar: c)
+check(move58.moveWorkToTomorrow(dt(27,15), now: dt(27,10), calendar: c), "58: move today's work before scheduled hour")
+check(move58.start == dt(27,15) && move58.displayDate(dt(27,15), calendar: c) == dt(28,15), "58: only selected occurrence moved")
+check(ReminderCalendar.dayEntries([move58], day: dt(27,0), calendar: c).isEmpty, "58: removed from today")
+let tomorrow58 = ReminderCalendar.dayEntries([move58], day: dt(28,0), calendar: c)
+check(tomorrow58.count == 2 && Set(tomorrow58.map(\.due)) == Set([dt(27,15), dt(28,15)]), "58: both moved and regularly scheduled tasks visible separately")
+check(move58.note(on: dt(27,15), calendar: c) == "Примечание пятницы" && move58.workNote == "Касса", "58: note and work detail retained")
+check(!move58.moveWorkToTomorrow(dt(27,15), now: dt(27,10), calendar: c), "58: repeat tap cannot postpone future occurrence")
+check(!move58.moveWorkToTomorrow(dt(29,15), now: dt(27,10), calendar: c), "58: future work is ineligible")
+check(move58.applyAction(due: dt(27,15), now: dt(28,10), snooze: false, calendar: c), "58: moved task can be completed tomorrow before due time")
+check(move58.completed[move58.key(dt(28,15))] == nil && move58.displayDate(dt(29,15), calendar: c) == dt(29,15), "58: tomorrow's original task and later dates remain open")
+check(!move58.moveWorkToTomorrow(dt(27,15), now: dt(28,12), calendar: c), "58: completed work is ineligible")
+check(Planner.plan([move58], now: dt(27,10), calendar: c).isEmpty, "58: move never schedules work notifications")
+var once58 = Reminder()
+once58.workPreference = true; once58.start = dt(25,11)
+once58.setNote("Сдать отчёт", on: dt(25,11), calendar: c)
+once58.setNote("Заранее записано", on: dt(28,11), calendar: c)
+let id58 = once58.id
+check(once58.moveWorkToTomorrow(dt(25,11), now: dt(27,18), calendar: c), "58: overdue one-off moves to tomorrow from current day")
+check(once58.id == id58 && once58.start == dt(28,11) && once58.rule == .once, "58: actual one-off date updated, same record")
+check(once58.note(on: dt(28,11), calendar: c) == "Сдать отчёт\nЗаранее записано", "58: existing and moved date notes preserved")
+check(WorkPlanner.overdue([once58], now: dt(27,18), calendar: c).isEmpty && ReminderCalendar.dayEntries([once58], day: dt(28,0), calendar: c).count == 1, "58: one-off leaves overdue and appears tomorrow")
+let restored58 = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(once58))
+check(restored58.start == dt(28,11) && restored58.dateNotes == once58.dateNotes, "58: postponement persists")
+var paused58 = Reminder()
+paused58.workPreference = true; paused58.start = dt(27,11); paused58.rule = .daily
+paused58.pausedPeriods = [ReminderPause(from: dt(28,0), through: dt(28,23), calendar: c)]
+check(!paused58.moveWorkToTomorrow(paused58.start, now: dt(27,12), calendar: c) && paused58.occurrenceMoves == nil, "58: paused tomorrow blocks move without silent skip")
+var personal58 = Reminder(); personal58.start = dt(27,11)
+check(!personal58.moveWorkToTomorrow(personal58.start, now: dt(27,12), calendar: c), "58: personal reminders unaffected")
