@@ -748,3 +748,51 @@ check(trash50.toggle(bread50) && trash50.pending.count == 2, "50: restore preser
 check(trash50.toggle(bread50), "50: move back to trash")
 trash50.remove(bread50)
 check(trash50.purchased.isEmpty && trash50.pending.map(\.id) == [milk50], "50: permanent single deletion leaves active items")
+
+// 55: work tasks are independent views but keep the shared notification queue.
+var work55 = Reminder()
+work55.workPreference = true
+work55.title = "Сверка"
+work55.workNote = "Оплаты и касса"
+work55.start = dt(27, 15)
+work55.rule = .daily
+work55.automaticRetry = true
+work55.retryMinutes = 30
+var personal55 = Reminder()
+personal55.title = "Личное"
+personal55.start = dt(27, 15)
+check(WorkPlanner.personal([work55, personal55]).map(\.id) == [personal55.id], "55: personal views exclude work")
+check(WorkPlanner.work([work55, personal55]).map(\.id) == [work55.id], "55: work views exclude personal")
+check(!legacyCard.isWork && legacyCard.workPreference == nil, "55: legacy reminders remain personal")
+let encoded55 = try! JSONEncoder().encode(work55)
+let decoded55 = try! JSONDecoder().decode(Reminder.self, from: encoded55)
+check(decoded55.isWork && decoded55.workNote == "Оплаты и касса" && decoded55.retryMinutes == 30, "55: work scope and note persist")
+let notices55 = Planner.plan([work55, personal55], now: dt(27, 14), calendar: c)
+check(notices55.contains { $0.reminderID == work55.id && $0.fire == dt(27, 15) } && notices55.contains { $0.reminderID == personal55.id }, "55: common scheduling")
+check(notices55.contains { $0.reminderID == work55.id && $0.fire == dt(27, 15, 30) }, "55: work retry interval")
+check(work55.notificationBody(at: 0, occurrence: dt(27,15), calendar: c).contains("Оплаты и касса"), "55: general work note in alert")
+check(work55.canCompleteWork(dt(27,15), now: dt(27,10), calendar: c), "55: complete work earlier on selected day")
+check(!work55.canCompleteWork(dt(28,15), now: dt(27,10), calendar: c), "55: no early completion on future day")
+check(!personal55.applyAction(due: dt(27,15), now: dt(27,10), snooze: false, calendar: c), "55: personal early completion unchanged")
+check(!work55.applyAction(due: dt(28,15), now: dt(27,10), snooze: false, calendar: c), "55: future work not marked")
+check(work55.applyAction(due: dt(27,15), now: dt(27,10), snooze: false, calendar: c), "55: early completion records occurrence")
+check(!Planner.plan([work55], now: dt(27,10), calendar: c).contains { $0.occurrence == dt(27,15) }, "55: early check removes same day's alert")
+check(Planner.plan([work55], now: dt(27,10), calendar: c).contains { $0.occurrence == dt(28,15) }, "55: next work day preserved")
+check(work55.restoreCompletion(work55.key(dt(27,15)), now: dt(27,11), calendar: c), "55: undo early work check")
+check(Planner.plan([work55], now: dt(27,11), calendar: c).contains { $0.fire == dt(27,15) }, "55: undo restores original future alert")
+let overdue55 = WorkPlanner.overdue([work55, personal55], now: dt(29,12), calendar: c)
+check(overdue55.map(\.due) == [dt(27,15),dt(28,15)], "55: previous daily tasks remain overdue separately")
+check(work55.applyAction(due: dt(27,15), now: dt(29,12), snooze: false, calendar: c), "55: clear old task independently")
+check(WorkPlanner.overdue([work55], now: dt(29,12), calendar: c).map(\.due) == [dt(28,15)], "55: overdue clears only selected occurrence")
+let monthly55 = WorkPlanner.monthEntries([work55,personal55], day: dt(27,0), calendar: c)
+check(monthly55.count == 4 && monthly55.first?.completed == true, "55: month shows history and planned dates only for work")
+check(WorkPlanner.period(dt(10,9), calendar: c) == 0 && WorkPlanner.period(dt(11,9), calendar: c) == 1 && WorkPlanner.period(dt(21,9), calendar: c) == 2, "55: monthly period boundaries")
+var endMonth55 = Reminder()
+endMonth55.workPreference = true
+endMonth55.start = c.date(from: DateComponents(year: 2027, month: 1, day: 31, hour: 9))!
+endMonth55.rule = .monthly
+let marchEnd55 = c.date(from: DateComponents(year: 2027, month: 3, day: 31, hour: 23))!
+let dates55 = endMonth55.occurrences(from: endMonth55.start, through: marchEnd55, calendar: c)
+check(dates55.map { c.component(.day, from: $0) } == [31,28,31], "55: month-end deadline clamps and returns to original day")
+endMonth55.workPreference = nil
+check(endMonth55.occurrences(from: endMonth55.start, through: marchEnd55, calendar: c).map { c.component(.day, from: $0) } == [31,31], "55: personal monthly short-month skip unchanged")

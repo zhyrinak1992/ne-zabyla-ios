@@ -279,7 +279,25 @@ import EventKit
         return true
     }
     func save() { do { UserDefaults.standard.set(try JSONEncoder().encode(reminders), forKey: file) } catch { warning = "Не удалось сохранить данные." } }
-    func upsert(_ r: Reminder) { if let i = reminders.firstIndex(where: { $0.id == r.id }) { reminders[i] = r } else { reminders.append(r) }; save(); Task { await authorizeAndPlan() } }
+    func upsert(_ r: Reminder) {
+        guard remindersReadable else { warning = "Сохранённые напоминания недоступны. Новые данные не записаны."; return }
+        if let i = reminders.firstIndex(where: { $0.id == r.id }) {
+            var updated = r
+            if r.isWork {
+                // A notification may be completed while the editor is open.
+                let live = reminders[i]
+                updated.completed = live.completed
+                updated.completedDisplayDates = live.completedDisplayDates
+                updated.hiddenCompletionKeys = live.hiddenCompletionKeys
+                updated.skippedOccurrenceKeys = live.skippedOccurrenceKeys
+                updated.occurrenceMoves = live.occurrenceMoves
+                updated.snoozed = live.snoozed
+            }
+            reminders[i] = updated
+        } else { reminders.append(r) }
+        save()
+        Task { await authorizeAndPlan() }
+    }
     func saveMovedOccurrence(_ draft: Reminder, due: Date, target: Date) -> Bool {
         guard remindersReadable, let i = reminders.firstIndex(where: { $0.id == draft.id }) else { return false }
         let live = reminders[i]
@@ -430,7 +448,7 @@ import EventKit
                 let delay = n.fire.timeIntervalSinceNow
                 guard delay > 0 else { continue }
                 let content = UNMutableNotificationContent()
-                content.title = "Не забыла?"
+                content.title = r.isWork ? "Не забыла? · Работа" : "Не забыла?"
                 content.sound = notificationSound(tone)
                 content.interruptionLevel = .active
                 content.body = r.notificationBody(at: n.index, occurrence: n.occurrence, character: character, variant: variants[n.id])

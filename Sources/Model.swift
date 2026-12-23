@@ -194,6 +194,10 @@ enum RussianHolidays {
 struct Reminder: Codable, Identifiable {
     var id = UUID()
     var title = ""
+    // Missing on all earlier builds: their reminders remain personal.
+    var workPreference: Bool? = nil
+    var isWork: Bool { workPreference == true }
+    var workNote: String? = nil
     // Missing or unknown values use automatic selection; old records decode unchanged.
     var iconPreference: String? = nil
     var chosenIcon: ReminderIcon? {
@@ -320,7 +324,7 @@ struct Reminder: Codable, Identifiable {
     func canRestoreCompletion(_ k: String, now: Date, calendar c: Calendar = .current) -> Bool {
         guard enabled, visibleCompletions[k] != nil, let seconds = Double(k) else { return false }
         let due = Date(timeIntervalSince1970: seconds)
-        guard movedDate(due) <= now, !isSkipped(due, calendar: c), occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
+        guard (movedDate(due) <= now || (isWork && c.isDate(displayDate(due, calendar: c), inSameDayAs: now))), !isSkipped(due, calendar: c), occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
         if medication {
             return occurrences(from: c.startOfDay(for: start), through: now, calendar: c).last.map { key($0) } == k
         }
@@ -331,7 +335,12 @@ struct Reminder: Codable, Identifiable {
         completed.removeValue(forKey: k)
         completedDisplayDates?.removeValue(forKey: k)
         // Explicit restoration asks for a fresh alert even if automatic retries are disabled.
-        snoozed[k] = now.addingTimeInterval(5)
+        if isWork && movedDate(Date(timeIntervalSince1970: Double(k) ?? 0)) > now {
+            // Undo an early work checkmark: retain its original future alert.
+            snoozed.removeValue(forKey: k)
+        } else {
+            snoozed[k] = now.addingTimeInterval(5)
+        }
         return true
     }
     var snoozed: [String:Date] = [:]
@@ -396,7 +405,10 @@ struct Reminder: Codable, Identifiable {
             case .daily: match = true
             case .weekdays: match = (2...6).contains(w)
             case .selected: match = weekdays.contains(w)
-            case .monthly: match = c.component(.day, from: d) == c.component(.day, from: start)
+            case .monthly:
+                let original = c.component(.day, from: start)
+                let last = c.range(of: .day, in: .month, for: d)?.count ?? 31
+                match = c.component(.day, from: d) == (isWork ? min(original, last) : original)
             case .halfYearly, .months:
                 let firstMonth = c.dateInterval(of: .month, for: a)?.start ?? a
                 let currentMonth = c.dateInterval(of: .month, for: d)?.start ?? d
@@ -463,15 +475,24 @@ struct Reminder: Codable, Identifiable {
         }
         return true
     }
+    func canCompleteWork(_ due: Date, now: Date, calendar c: Calendar = .current) -> Bool {
+        guard isWork, !medication, enabled, !archived, completed[key(due)] == nil,
+              !isSkipped(due, calendar: c), !isSuspended(on: now, calendar: c),
+              matchesOccurrence(due, calendar: c) else { return false }
+        let display = displayDate(due, calendar: c)
+        return display <= now || c.isDate(display, inSameDayAs: now)
+    }
     @discardableResult
     mutating func applyAction(due: Date, now: Date, snooze: Bool, sourceFire: Date? = nil, snoozeChoice: SnoozeChoice = .ten, calendar c: Calendar = .current) -> Bool {
         let k = key(due)
-        guard enabled, !archived, !isSkipped(due, calendar: c), !isSuspended(on: now, calendar: c), movedDate(due) <= now, completed[k] == nil,
+        let earlyWork = !snooze && sourceFire == nil && canCompleteWork(due, now: now, calendar: c)
+        guard enabled, !archived, !isSkipped(due, calendar: c), !isSuspended(on: now, calendar: c), (movedDate(due) <= now || earlyWork), completed[k] == nil,
               occurrences(from: due.addingTimeInterval(-1), through: due.addingTimeInterval(1), calendar: c).contains(where: { key($0) == k }) else { return false }
         if let moved = occurrenceMoves?[k], !medication {
-            guard displayDate(due, calendar: c) <= now else { return false }
+            guard displayDate(due, calendar: c) <= now || earlyWork else { return false }
             if let sourceFire, sourceFire.addingTimeInterval(1) < moved { return false }
         }
+        if isWork, !snooze, sourceFire == nil, !canCompleteWork(due, now: now, calendar: c) { return false }
         if medication, openOccurrences(at: now, calendar: c).last.map({ key($0) }) != k { return false }
         if !medication, let sourceFire, let anchor = snoozed[k],
            !c.isDate(anchor, inSameDayAs: due), sourceFire.addingTimeInterval(1) < anchor { return false }
@@ -495,8 +516,9 @@ struct Reminder: Codable, Identifiable {
     }
     func notificationBody(at index: Int, occurrence: Date, character: ReminderCharacter = .humorous, variant: Int? = nil, calendar c: Calendar = .current) -> String {
         let base = body(at: index, character: character, variant: variant)
-        let detail = note(on: occurrence, calendar: c).trimmingCharacters(in: .whitespacesAndNewlines)
-        return detail.isEmpty ? base : base + "\n" + detail
+        let details = [isWork ? (workNote ?? "") : "", note(on: occurrence, calendar: c)]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return ([base] + details).joined(separator: "\n")
     }
     func body(at index: Int, character: ReminderCharacter = .humorous, variant: Int? = nil) -> String {
         if !vary {
@@ -969,3 +991,27 @@ enum ReminderCalendar {
 
 
 
+
+// The separation concerns display only. All tasks use the same persistent
+// occurrence identities, notification queue, completion and history.
+enum WorkPlanner {
+    static func personal(_ reminders: [Reminder]) -> [Reminder] { reminders.filter { !$0.isWork } }
+    static func work(_ reminders: [Reminder]) -> [Reminder] { reminders.filter { $0.isWork } }
+    static func overdue(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> [CalendarReminderEntry] {
+        let today = c.startOfDay(for: now)
+        return work(reminders).flatMap { r in
+            r.openOccurrences(at: now, calendar: c).compactMap { due -> CalendarReminderEntry? in
+                let date = r.displayDate(due, calendar: c)
+                return date < today ? CalendarReminderEntry(reminder: r, due: due, date: date) : nil
+            }
+        }.sorted { $0.date == $1.date ? $0.id < $1.id : $0.date < $1.date }
+    }
+    static func monthEntries(_ reminders: [Reminder], day: Date, calendar c: Calendar = .current) -> [CalendarReminderEntry] {
+        guard let month = c.dateInterval(of: .month, for: day) else { return [] }
+        return ReminderCalendar.entries(work(reminders), from: month.start, through: month.end.addingTimeInterval(-1), calendar: c)
+    }
+    static func period(_ day: Date, calendar c: Calendar = .current) -> Int {
+        let number = c.component(.day, from: day)
+        return number <= 10 ? 0 : number <= 20 ? 1 : 2
+    }
+}
