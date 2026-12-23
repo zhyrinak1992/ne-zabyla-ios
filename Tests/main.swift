@@ -749,7 +749,7 @@ check(trash50.toggle(bread50), "50: move back to trash")
 trash50.remove(bread50)
 check(trash50.purchased.isEmpty && trash50.pending.map(\.id) == [milk50], "50: permanent single deletion leaves active items")
 
-// 55: work tasks are independent views but keep the shared notification queue.
+// Work tasks keep their independent views and completion identity, but no longer notify.
 var work55 = Reminder()
 work55.workPreference = true
 work55.title = "Сверка"
@@ -768,18 +768,21 @@ let encoded55 = try! JSONEncoder().encode(work55)
 let decoded55 = try! JSONDecoder().decode(Reminder.self, from: encoded55)
 check(decoded55.isWork && decoded55.workNote == "Оплаты и касса" && decoded55.retryMinutes == 30, "55: work scope and note persist")
 let notices55 = Planner.plan([work55, personal55], now: dt(27, 14), calendar: c)
-check(notices55.contains { $0.reminderID == work55.id && $0.fire == dt(27, 15) } && notices55.contains { $0.reminderID == personal55.id }, "55: common scheduling")
-check(notices55.contains { $0.reminderID == work55.id && $0.fire == dt(27, 15, 30) }, "55: work retry interval")
-check(work55.notificationBody(at: 0, occurrence: dt(27,15), calendar: c).contains("Оплаты и касса"), "55: general work note in alert")
+check(notices55.allSatisfy { $0.reminderID == personal55.id } && !notices55.isEmpty, "57: no work alerts, personal alerts stay scheduled")
+check(Planner.plan([decoded55], now: dt(27,14), calendar: c).isEmpty, "57: existing work retries suppressed")
+check(work55.workNote == "Оплаты и касса", "57: work note preserved without an alert")
+check(StackRefreshMode.resolve([work55], enabled: true, now: dt(27,16), nextFire: nil, calendar: c) == .off, "57: work cannot start quiet heartbeat")
+check(StackRefreshMode.openTitles([work55], now: dt(27,16), calendar: c).isEmpty, "57: work not in quiet summary")
+check(StackRefreshMode.openTitles([work55,personal55], now: dt(27,16), calendar: c) == ["Личное"], "57: only personal in quiet summary")
 check(work55.canCompleteWork(dt(27,15), now: dt(27,10), calendar: c), "55: complete work earlier on selected day")
 check(!work55.canCompleteWork(dt(28,15), now: dt(27,10), calendar: c), "55: no early completion on future day")
 check(!personal55.applyAction(due: dt(27,15), now: dt(27,10), snooze: false, calendar: c), "55: personal early completion unchanged")
 check(!work55.applyAction(due: dt(28,15), now: dt(27,10), snooze: false, calendar: c), "55: future work not marked")
 check(work55.applyAction(due: dt(27,15), now: dt(27,10), snooze: false, calendar: c), "55: early completion records occurrence")
-check(!Planner.plan([work55], now: dt(27,10), calendar: c).contains { $0.occurrence == dt(27,15) }, "55: early check removes same day's alert")
-check(Planner.plan([work55], now: dt(27,10), calendar: c).contains { $0.occurrence == dt(28,15) }, "55: next work day preserved")
+check(Planner.plan([work55], now: dt(27,10), calendar: c).isEmpty, "57: work completion never sends alert")
+check(WorkPlanner.monthEntries([work55], day: dt(28,0), calendar: c).contains { $0.due == dt(28,15) && !$0.completed }, "57: next work day preserved in planner")
 check(work55.restoreCompletion(work55.key(dt(27,15)), now: dt(27,11), calendar: c), "55: undo early work check")
-check(Planner.plan([work55], now: dt(27,11), calendar: c).contains { $0.fire == dt(27,15) }, "55: undo restores original future alert")
+check(work55.completed.isEmpty && work55.snoozed.isEmpty && Planner.plan([work55], now: dt(27,11), calendar: c).isEmpty, "57: undo restores work task without alert")
 let overdue55 = WorkPlanner.overdue([work55, personal55], now: dt(29,12), calendar: c)
 check(overdue55.map(\.due) == [dt(27,15),dt(28,15)], "55: previous daily tasks remain overdue separately")
 check(work55.applyAction(due: dt(27,15), now: dt(29,12), snooze: false, calendar: c), "55: clear old task independently")
@@ -796,3 +799,34 @@ let dates55 = endMonth55.occurrences(from: endMonth55.start, through: marchEnd55
 check(dates55.map { c.component(.day, from: $0) } == [31,28,31], "55: month-end deadline clamps and returns to original day")
 endMonth55.workPreference = nil
 check(endMonth55.occurrences(from: endMonth55.start, through: marchEnd55, calendar: c).map { c.component(.day, from: $0) } == [31,31], "55: personal monthly short-month skip unchanged")
+
+
+// 57: one-button personal history cleanup. Do not revive medications,
+// regular occurrences or unfinished tasks; leave Work and notes intact.
+var repeat57 = Reminder()
+repeat57.start = dt(27,8); repeat57.rule = .daily; repeat57.automaticRetry = true
+check(repeat57.applyAction(due: dt(27,8), now: dt(27,9), snooze: false, calendar: c), "57: complete repeating task")
+var medicine57 = Reminder()
+medicine57.start = dt(27,8); medicine57.rule = .daily; medicine57.medication = true
+check(medicine57.applyAction(due: dt(27,8), now: dt(27,8,2), snooze: false, calendar: c), "57: complete medication")
+var once57 = Reminder()
+once57.start = dt(27,9)
+check(once57.applyAction(due: dt(27,9), now: dt(27,10), snooze: false, calendar: c), "57: complete one-off")
+var archived57 = repeat57; archived57.id = UUID(); archived57.archive()
+var pending57 = Reminder(); pending57.start = dt(28,9)
+var note57 = Reminder(); note57.noteLinkPreference = true; note57.start = dt(28,10)
+let cleaned57 = CompletedHistoryCleanup.clearPersonal([repeat57, medicine57, once57, archived57, work55, pending57, note57])
+check(cleaned57.count == 5 && !cleaned57.contains { $0.id == once57.id || $0.id == archived57.id }, "57: finished one-off and archived history gone")
+let cleanedRepeat57 = cleaned57.first { $0.id == repeat57.id }!
+let cleanedMed57 = cleaned57.first { $0.id == medicine57.id }!
+check(cleanedRepeat57.visibleCompletions.isEmpty && cleanedRepeat57.completed == repeat57.completed, "57: completed repeats hidden, tombstones preserved")
+check(cleanedMed57.visibleCompletions.isEmpty && cleanedMed57.completed == medicine57.completed, "57: medication completion cannot reappear")
+check(!ReminderSection.today.matches(cleanedRepeat57, now: dt(27,10), calendar: c), "57: removed history is hidden from Today")
+check(!ReminderSection.completed.matches(cleanedRepeat57, now: dt(27,10), calendar: c), "57: completed section empty")
+check(ReminderCalendar.dayEntries([cleanedRepeat57], day: dt(27,0), calendar: c).isEmpty, "57: completed calendar entry hidden")
+let plan57 = Planner.plan(cleaned57, now: dt(27,10), calendar: c)
+check(!plan57.contains { ($0.reminderID == repeat57.id || $0.reminderID == medicine57.id) && $0.occurrence == dt(27,8) }, "57: deleted history never revives")
+check(plan57.contains { $0.reminderID == repeat57.id && $0.fire == dt(28,8) } && plan57.contains { $0.reminderID == medicine57.id && $0.fire == dt(28,8) }, "57: future repeat alerts retained")
+check(plan57.contains { $0.reminderID == pending57.id } && plan57.contains { $0.reminderID == note57.id }, "57: unfinished personal and note reminders unchanged")
+check(cleaned57.first { $0.id == work55.id }?.completed == work55.completed, "57: work completion history unaffected")
+check(CompletedHistoryCleanup.clearPersonal(cleaned57).count == cleaned57.count, "57: cleanup idempotent")

@@ -520,6 +520,7 @@ struct HomeView: View {
     @State private var selectedHomeDay: Date? = nil
     @State private var addDate: Date? = nil
     @State private var historyToDelete: HistoryEntry?
+    @State private var confirmClearHistory = false
     @State private var historyToRestore: HistoryEntry?
     @State private var archiveToDelete: HistoryEntry?
     @State private var section: ReminderSection = .all
@@ -644,6 +645,12 @@ struct HomeView: View {
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.font(typeface.font(.body)).preferredColorScheme(.light)
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: newReminder()) }
+        .alert("Удалить все выполненные?", isPresented: $confirmClearHistory) {
+            Button("Удалить все", role: .destructive) { Task { await store.clearCompletedPersonalHistory() } }
+            Button("Отмена", role: .cancel) {}
+        } message: {
+            Text("История выполненных личных напоминаний будет очищена. Активные дела, будущие повторы и рабочий планер сохранятся. Уже отмеченные приёмы лекарств не возобновятся.")
+        }
         .alert("Удалить запись из выполненных?", isPresented: Binding(get: { historyToDelete != nil }, set: { if !$0 { historyToDelete = nil } }), presenting: historyToDelete) { entry in
             Button("Удалить", role: .destructive) { store.hideHistory(entry.reminderID, key: entry.key); historyToDelete = nil }
             Button("Отмена", role: .cancel) { historyToDelete = nil }
@@ -860,6 +867,16 @@ struct HomeView: View {
                     .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 8)
             } else if section == .completed {
+                Button(role: .destructive) { confirmClearHistory = true } label: {
+                    HStack {
+                        Label("Удалить все выполненные", systemImage: "trash")
+                        Spacer()
+                        Text(String(history(visible).count)).font(typeface.font(.caption))
+                    }.font(typeface.font(.subheadline, weight: .medium))
+                        .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                        .foregroundStyle(.red)
+                }.buttonStyle(.plain)
                 ForEach(history(visible)) { entry in
                     VStack(alignment: .leading, spacing: 8) {
                         HStack {
@@ -942,14 +959,14 @@ struct HomeView: View {
         let c = Calendar.current
         let day = c.startOfDay(for: now)
         guard let tomorrow = c.date(byAdding: .day, value: 1, to: day) else { return nil }
-        return r.displayedOccurrences(from: day, through: tomorrow.addingTimeInterval(-1)).first
+        return r.displayedOccurrences(from: day, through: tomorrow.addingTimeInterval(-1)).first { !(r.hiddenCompletionKeys ?? []).contains(r.key($0)) }
     }
 
     private func todayMark(_ r: Reminder, now: Date) -> Date? {
         let c = Calendar.current
         let scheduled = todayOccurrence(r, now: now)
-        return scheduled.flatMap { r.completed[r.key($0)] } ??
-            (scheduled == nil ? r.completed.values.filter { c.isDate($0, inSameDayAs: now) }.max() : nil)
+        return scheduled.flatMap { r.visibleCompletions[r.key($0)] } ??
+            (scheduled == nil ? r.visibleCompletions.values.filter { c.isDate($0, inSameDayAs: now) }.max() : nil)
     }
 
     private func warmProgress(completed: Int, total: Int) -> some View {
@@ -1278,7 +1295,7 @@ private struct WorkPlannerView: View {
         var r = Reminder()
         r.workPreference = true
         r.chosenIcon = .work
-        r.automaticRetry = true
+        r.automaticRetry = false
         r.start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: day) ?? day
         if calendar.isDate(day, inSameDayAs: now) {
             let nextHour = now.addingTimeInterval(3600)
@@ -1770,14 +1787,15 @@ struct ReminderEditor: View {
         })
     }
     private var retryValid: Bool {
-        guard reminder.automaticRetry else { return true }
+        guard !reminder.isWork && reminder.automaticRetry else { return true }
         return Int(retryText).map { Reminder.retryRange.contains($0) } ?? false
     }
     private var singleOccurrence: Bool { moveDue != nil && !wholeSchedule && !reminder.medication }
     private var changedMove: Bool { singleOccurrence && moveDate != initialMoveDate }
     private func saveDraft() {
         if customInterval, let n = Int(intervalText) { reminder.interval = n }
-        if let n = Int(retryText), Reminder.retryRange.contains(n) { reminder.retryMinutes = n }
+        if reminder.isWork { reminder.automaticRetry = false }
+        else if let n = Int(retryText), Reminder.retryRange.contains(n) { reminder.retryMinutes = n }
         reminder.title = reminder.title.trimmingCharacters(in: .whitespacesAndNewlines)
         if singleOccurrence {
             reminder.start = originalSchedule.start
@@ -1822,6 +1840,7 @@ struct ReminderEditor: View {
                     ReminderIconPicker(reminder: $reminder, typeface: typeface, accent: accent)
                 }
                 }
+                if !reminder.isWork {
                 Section {
                     Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
                     if reminder.automaticRetry {
@@ -1829,6 +1848,7 @@ struct ReminderEditor: View {
                     }
                 } footer: {
                     Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Уведомление придёт один раз.")
+                }
                 }
                 Section("Когда") {
                     if moveDue != nil && !reminder.medication {
@@ -1892,7 +1912,7 @@ struct ReminderEditor: View {
                 }
                 if focusDate == nil { dateNoteSection }
                 if reminder.rule != .once && !reminder.medication { pauseSection }
-                if editing { Section { Toggle("Напоминание включено", isOn: $reminder.enabled); Button("Удалить напоминание", role: .destructive) { confirmDelete = true } } }
+                if editing { Section { Toggle(reminder.isWork ? "Задача включена" : "Напоминание включено", isOn: $reminder.enabled); Button(reminder.isWork ? "Удалить задачу" : "Удалить напоминание", role: .destructive) { confirmDelete = true } } }
             }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : (reminder.isWork ? "Новая рабочая задача" : "Новое напоминание")).navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { saveDraft() }.disabled(!valid) } }.confirmationDialog("Что удалить?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Текущие и будущие · оставить историю", role: .destructive) { store.archiveReminder(reminder.id); dismiss() }
                 Button("Всё, включая выполненные", role: .destructive) { store.remove(reminder.id); dismiss() }
@@ -1901,7 +1921,7 @@ struct ReminderEditor: View {
                 }
                 Button("Отмена", role: .cancel) {}
             } message: {
-                Text("Можно прекратить все будущие оповещения, сохранив выполненные записи, или удалить напоминание вместе с историей. У регулярного дела можно также пропустить одну указанную дату.")
+                Text(reminder.isWork ? "Можно убрать текущие и будущие задачи, сохранив историю, либо удалить задачу целиком. У регулярной задачи можно пропустить одну дату." : "Можно прекратить все будущие оповещения, сохранив выполненные записи, или удалить напоминание вместе с историей. У регулярного дела можно также пропустить одну указанную дату.")
             }
         }.alert("Не удалось создать напоминание", isPresented: $conversionError) {
             Button("OK", role: .cancel) {}

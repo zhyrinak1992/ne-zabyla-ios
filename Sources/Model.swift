@@ -197,6 +197,8 @@ struct Reminder: Codable, Identifiable {
     // Missing on all earlier builds: their reminders remain personal.
     var workPreference: Bool? = nil
     var isWork: Bool { workPreference == true }
+    // Work is a planner only; previously scheduled work alerts are no longer eligible.
+    var sendsNotifications: Bool { !isWork }
     var workNote: String? = nil
     // Generic reminder linked to a note; its title never contains note content.
     var noteLinkPreference: Bool? = nil
@@ -337,8 +339,8 @@ struct Reminder: Codable, Identifiable {
         completed.removeValue(forKey: k)
         completedDisplayDates?.removeValue(forKey: k)
         // Explicit restoration asks for a fresh alert even if automatic retries are disabled.
-        if isWork && movedDate(Date(timeIntervalSince1970: Double(k) ?? 0)) > now {
-            // Undo an early work checkmark: retain its original future alert.
+        if isWork {
+            // Work is not an alert: undo restores its original occurrence without a snooze.
             snoozed.removeValue(forKey: k)
         } else {
             snoozed[k] = now.addingTimeInterval(5)
@@ -696,7 +698,7 @@ enum StackRefreshMode: Equatable {
     case waiting(Date)
     static func openTitles(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> [String] {
         reminders.filter { r in
-            r.enabled && !r.archived && r.openOccurrences(at: now, calendar: c).contains { due in
+            r.sendsNotifications && r.enabled && !r.archived && r.openOccurrences(at: now, calendar: c).contains { due in
                 (r.snoozed[r.key(due)] ?? r.displayDate(due, calendar: c)) <= now
             }
         }.map { $0.title }
@@ -704,7 +706,7 @@ enum StackRefreshMode: Equatable {
     static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, nextFire: Date?, calendar c: Calendar = .current) -> Self {
         guard enabled else { return .off }
         let hasOpen = reminders.contains { r in
-            guard r.enabled, !r.archived else { return false }
+            guard r.sendsNotifications, r.enabled, !r.archived else { return false }
             return r.openOccurrences(at: now, calendar: c).contains { due in
                 (r.snoozed[r.key(due)] ?? r.displayDate(due, calendar: c)) <= now
             }
@@ -809,7 +811,7 @@ struct Planner {
         }
         var queues: [[PlannedNotice]] = []
         var upcoming: [[PlannedNotice]] = []
-        for r in reminders.filter(\.enabled).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
+        for r in reminders.filter({ $0.enabled && $0.sendsNotifications }).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
             let from = r.rule == .once ? r.start : c.startOfDay(for: r.start)
             let dates = r.occurrenceCandidates(from: from, through: future, calendar: c)
             var chains: [[PlannedNotice]] = []
@@ -943,11 +945,14 @@ enum ReminderSection: String, CaseIterable, Identifiable {
         let tomorrow = c.date(byAdding: .day, value: 1, to: start) ?? start
         if r.archived && self != .completed { return false }
         switch self {
-        case .all: return true
+        case .all:
+            // Completed one-off reminders deleted from history are no longer shown.
+            if r.rule == .once && r.completed[r.key(r.start)] != nil && r.visibleCompletions.isEmpty { return false }
+            return true
         case .completed: return !r.visibleCompletions.isEmpty
         case .today:
-            return !r.displayedOccurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).isEmpty ||
-                r.completed.values.contains { c.isDate($0, inSameDayAs: now) }
+            return r.displayedOccurrences(from: start, through: tomorrow.addingTimeInterval(-1), calendar: c).contains { !(r.hiddenCompletionKeys ?? []).contains(r.key($0)) } ||
+                r.visibleCompletions.values.contains { c.isDate($0, inSameDayAs: now) }
         case .overdue: return r.openOccurrences(at: now, calendar: c).contains { r.displayDate($0, calendar: c) < start }
         case .upcoming:
             let end = c.date(byAdding: .day, value: 366, to: now) ?? now
@@ -994,8 +999,25 @@ enum ReminderCalendar {
 
 
 
-// The separation concerns display only. All tasks use the same persistent
-// occurrence identities, notification queue, completion and history.
+// Bulk history cleanup is intentionally personal-only. Retain all completion
+// identities for active recurring tasks and medication safety. Remove finished
+// ordinary one-off cards and archived records, neither of which has future work.
+enum CompletedHistoryCleanup {
+    static func clearPersonal(_ reminders: [Reminder]) -> [Reminder] {
+        reminders.compactMap { original in
+            guard !original.isWork, !original.visibleCompletions.isEmpty else { return original }
+            var r = original
+            let keys = Array(r.visibleCompletions.keys)
+            for key in keys { _ = r.hideCompletion(key) }
+            if r.archived && !r.medication { return nil }
+            if !r.medication && r.rule == .once && r.completed[r.key(r.start)] != nil { return nil }
+            return r
+        }
+    }
+}
+
+// Work and personal tasks share persistent occurrence identities, completion
+// and history. Only personal reminders enter the local notification queue.
 enum WorkPlanner {
     static func personal(_ reminders: [Reminder]) -> [Reminder] { reminders.filter { !$0.isWork } }
     static func work(_ reminders: [Reminder]) -> [Reminder] { reminders.filter { $0.isWork } }

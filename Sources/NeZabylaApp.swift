@@ -385,6 +385,20 @@ import EventKit
         if reminders[i].archived && reminders[i].visibleCompletions.isEmpty { reminders.remove(at: i) }
         save()
     }
+    func clearCompletedPersonalHistory() async {
+        guard remindersReadable else { warning = "Сохранённые напоминания недоступны."; return }
+        let source = reminders.filter { !$0.isWork && !$0.visibleCompletions.isEmpty }
+        guard !source.isEmpty else { return }
+        let prefixes = source.flatMap { r in r.visibleCompletions.keys.map { r.id.uuidString + "|" + $0 + "|" } }
+        let updated = CompletedHistoryCleanup.clearPersonal(reminders)
+        guard let data = try? JSONEncoder().encode(updated) else { warning = "Не удалось очистить историю."; return }
+        UserDefaults.standard.set(data, forKey: file)
+        reminders = updated
+        dirty = true
+        let delivered = await center.deliveredNotifications()
+        center.removeDeliveredNotifications(withIdentifiers: delivered.map(\.request.identifier).filter { id in prefixes.contains { id.hasPrefix($0) } })
+        await replan()
+    }
     func restoreHistory(_ id: UUID, key: String) async {
         guard let i = reminders.firstIndex(where: { $0.id == id }),
               reminders[i].restoreCompletion(key, now: Date()) else { return }
@@ -415,6 +429,7 @@ import EventKit
     }
     func mark(_ id: UUID, due: Date, snooze: Bool, sourceFire: Date? = nil, deferChoice: DeferChoice? = nil, snoozeChoice: SnoozeChoice = .ten) async {
         guard let i = reminders.firstIndex(where: { $0.id == id }) else { return }
+        if sourceFire != nil && !reminders[i].sendsNotifications { return }
         let now = Date(), key = reminders[i].key(due)
         if let deferChoice {
             guard reminders[i].deferOccurrence(due: due, now: now, choice: deferChoice, sourceFire: sourceFire) else { return }
@@ -472,7 +487,7 @@ import EventKit
                 let delay = n.fire.timeIntervalSinceNow
                 guard delay > 0 else { continue }
                 let content = UNMutableNotificationContent()
-                content.title = r.isWork ? "Не забыла? · Работа" : "Не забыла?"
+                content.title = "Не забыла?"
                 content.sound = notificationSound(tone)
                 content.interruptionLevel = .active
                 content.body = r.notificationBody(at: n.index, occurrence: n.occurrence, character: character, variant: variants[n.id])
@@ -505,11 +520,12 @@ import EventKit
             lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
             let delivered = await center.deliveredNotifications()
             let obsolete = delivered.compactMap { notice -> String? in
+                if notice.request.content.title == "Не забыла? · Работа" { return notice.request.identifier }
                 let info = notice.request.content.userInfo
                 guard let raw = info["reminder"] as? String, let id = UUID(uuidString: raw),
                       let due = info["due"] as? Double,
                       let r = snapshot.first(where: { $0.id == id }) else { return nil }
-                return r.isSkipped(Date(timeIntervalSince1970: due)) || r.isSuspended(on: Date()) ? notice.request.identifier : nil
+                return !r.sendsNotifications || r.isSkipped(Date(timeIntervalSince1970: due)) || r.isSuspended(on: Date()) ? notice.request.identifier : nil
             }
             if !dirty && !obsolete.isEmpty { center.removeDeliveredNotifications(withIdentifiers: obsolete) }
             await cleanDeliveredDuplicates()
@@ -543,10 +559,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        if notification.request.content.title == "Не забыла? · Работа" {
+            center.removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
+            return []
+        }
         await ReminderStore.shared.cleanDeliveredDuplicates(incoming: notification)
         return notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        guard response.notification.request.content.title != "Не забыла? · Работа" else { return }
         let deferChoice = DeferChoice(rawValue: response.actionIdentifier)
         let snoozeChoice = SnoozeChoice(rawValue: response.actionIdentifier)
         guard (response.actionIdentifier == "DONE" || snoozeChoice != nil || deferChoice != nil), let raw = response.notification.request.content.userInfo["reminder"] as? String, let id = UUID(uuidString: raw), let time = response.notification.request.content.userInfo["due"] as? Double else { return }
