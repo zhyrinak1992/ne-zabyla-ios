@@ -94,13 +94,28 @@ jobs:
           assert ".timeSensitive" not in app
           assert "case green, blue, pink, lilac, yellow, beige, linen, warmMorning" in views
           assert 'navigationItem("Работа", symbol: .work, selected: showWork)' in views
-          assert 'if !showNotes && !showWork && !showSections && !showShopping' in views
+          assert 'if !theme.isRhythm && !showNotes && !showWork && !showSections && !showShopping' in views
           assert views.count("showWork = false") == 6
+          assert "static var allCases: [AppearanceTheme] { [.green, .blue, .pink, .lilac, .yellow, .beige, .linen, .warmMorning] }" in views
+          assert '@AppStorage("appearance.rhythm")' in views
+          assert 'Toggle("Уютный ритм", isOn: $rhythmEnabled)' in views
+          assert "classicTheme = choice; rhythmEnabled = false" in views
+          nav = views.split("private var rhythmNavigation", 1)[1].split("private func navigationItem", 1)[0]
+          for label in ("Дела", "Календарь", "Работа", "Покупки", "Заметки"):
+              assert f'navigationItem("{label}"' in nav
+          assert nav.count("navigationItem(") == 5
+          assert 'accessibilityLabel("Настройки")' in views and 'Разделы и история' in views
+          assert 'if index != 4 { notesStore.lock() }' in views
+          assert 'DisclosureGroup("Дополнительно", isExpanded: $editorDetails)' in views
+          assert 'DisclosureGroup("Праздники и паузы", isExpanded: $editorPause)' in views
+          assert 'DisclosureGroup("Примечание на дату", isExpanded: $editorNotes)' in views
+          assert 'rhythmWeek(day, now: now)' in views
+          assert 'rhythmProgress(completed: finished.count, total: ordered.count)' in views
           planner = views.split("private struct WorkPlannerView: View", 1)[1].split("private struct ReminderCalendarView", 1)[0]
           assert "WorkPlannerView()" in views and 'navigationItem("Мысли"' not in views
           assert "workPlaceholder" not in views and "showNotebook" not in views
           assert 'navigationItem("Заметки", symbol: .notes, selected: showNotes)' in views
-          assert "if !showNotes && !showWork && !showSections && !showShopping" in views
+          assert "if !theme.isRhythm && !showNotes && !showWork && !showSections && !showShopping" in views
           notes = pathlib.Path("Sources/Notes.swift").read_text()
           assert "AES.GCM.seal" in notes and "CCKeyDerivationPBKDF" in notes
           assert ".biometryCurrentSet" in notes and "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly" in notes
@@ -194,8 +209,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.28"
-              assert info["CFBundleVersion"] == "58"
+              assert info["CFBundleShortVersionString"] == "0.10.29"
+              assert info["CFBundleVersion"] == "59"
               assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"

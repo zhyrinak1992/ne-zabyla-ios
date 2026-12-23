@@ -44,7 +44,9 @@ private extension ReminderIcon {
 private struct ReminderIconTile: View {
     let icon: ReminderIcon
     var size: CGFloat = 38
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     var body: some View {
         Image(systemName: icon.symbol)
             .font(.system(size: size * 0.46, weight: .regular))
@@ -55,7 +57,8 @@ private struct ReminderIconTile: View {
     }
 }
 private enum AppearanceTheme: String, CaseIterable, Identifiable {
-    case green, blue, pink, lilac, yellow, beige, linen, warmMorning
+    case green, blue, pink, lilac, yellow, beige, linen, warmMorning, rhythm
+    static var allCases: [AppearanceTheme] { [.green, .blue, .pink, .lilac, .yellow, .beige, .linen, .warmMorning] }
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -67,6 +70,7 @@ private enum AppearanceTheme: String, CaseIterable, Identifiable {
         case .beige: return "Светло-бежевая"
         case .linen: return "Лён"
         case .warmMorning: return "Тёплое утро"
+        case .rhythm: return "Уютный ритм"
         }
     }
     var palette: Palette {
@@ -79,12 +83,15 @@ private enum AppearanceTheme: String, CaseIterable, Identifiable {
         case .beige: return Palette(paper: 0xF8F0E6, shape: 0xEAD9C6, ink: 0x59473D, accent: 0x8C6F58, button: 0x876952, buttonText: 0xFFFFFF)
         case .linen: return Palette(paper: 0xF5F0E8, shape: 0xDED4C8, ink: 0x423A33, accent: 0x776351, button: 0x786653, buttonText: 0xFFFFFF)
         case .warmMorning: return Palette(paper: 0xF8F1E7, shape: 0xE8DBCB, ink: 0x493A30, accent: 0x91694F, button: 0x9E6347, buttonText: 0xFFFFFF)
+        case .rhythm: return Palette(paper: 0xFFF9F2, shape: 0xEAD9CF, ink: 0x41332F, accent: 0x944F3C, button: 0xAD5C47, buttonText: 0xFFFFFF)
         }
     }
     var isLinen: Bool { self == .linen }
     var isWarm: Bool { self == .warmMorning }
-    var isModern: Bool { isLinen || isWarm }
+    var isRhythm: Bool { self == .rhythm }
+    var isModern: Bool { isLinen || isWarm || isRhythm }
     var panel: Color {
+        if isRhythm { return Color.white.opacity(0.57) }
         if isWarm { return Color(red: 255/255, green: 253/255, blue: 248/255) }
         return isLinen ? Color(red: 252/255, green: 249/255, blue: 244/255) : .white.opacity(0.91)
     }
@@ -138,7 +145,9 @@ private enum InterfaceFont: String, CaseIterable, Identifiable {
 }
 private struct AppearanceSettings: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @State private var activeIcon: String? = nil
     @State private var busy = false
     @State private var errorText: String? = nil
@@ -146,16 +155,20 @@ private struct AppearanceSettings: View {
 
     var body: some View {
         Form {
-            Section("Тема интерфейса") {
+            Section("Интерфейс") {
+                Toggle("Уютный ритм", isOn: $rhythmEnabled)
+                Text(rhythmEnabled ? "Новый компактный интерфейс. Выключи, чтобы вернуться к привычному оформлению." : "Привычный интерфейс и выбранная тема сохранены.").font(typeface.font(.caption)).foregroundStyle(.secondary)
+            }
+            Section("Темы привычного интерфейса") {
                 ForEach(AppearanceTheme.allCases) { choice in
-                    Button { theme = choice } label: {
+                    Button { classicTheme = choice; rhythmEnabled = false } label: {
                         HStack(spacing: 14) {
                             Circle().fill(choice.palette.shape).overlay(Circle().strokeBorder(choice.palette.button, lineWidth: 2)).frame(width: 34, height: 34)
                             Text(choice.name).foregroundStyle(palette.ink)
                             Spacer()
-                            if theme == choice { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                            if classicTheme == choice && !rhythmEnabled { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
                         }
-                    }.accessibilityAddTraits(theme == choice ? .isSelected : [])
+                    }.accessibilityAddTraits(classicTheme == choice && !rhythmEnabled ? .isSelected : [])
                 }
             }
             Section("Шрифт") {
@@ -344,10 +357,14 @@ private struct BotanicalBackdrop: View {
 
 // A fixed backdrop, independent of scrolling and excluded from accessibility.
 private struct BrandBackground: View {
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     var body: some View {
         Group {
-            if theme.isWarm {
+            if theme.isRhythm {
+                LinearGradient(colors: [Color(red: 1, green: 0.90, blue: 0.84), theme.palette.paper, theme.palette.paper], startPoint: .top, endPoint: .bottom)
+            } else if theme.isWarm {
                 theme.palette.paper.overlay(alignment: .bottomTrailing) {
                     EucalyptusSprig(tint: theme.sage).frame(width: 65, height: 110)
                         .opacity(0.45).offset(x: 8, y: 6).allowsHitTesting(false)
@@ -499,7 +516,9 @@ private enum NavigationGlyph: Shape {
 struct HomeView: View {
     @AppStorage(DailyDelight.preferenceKey) private var dailyDelight = true
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     private var palette: Palette { theme.palette }
     private var paper: Color { palette.paper }
     private var ink: Color { palette.ink }
@@ -541,7 +560,7 @@ struct HomeView: View {
                 } else {
                     ScrollViewReader { proxy in
                         ScrollView {
-                            VStack(alignment: .leading, spacing: 14) {
+                            VStack(alignment: .leading, spacing: theme.isRhythm ? 11 : 14) {
                                 Color.clear.frame(height: 0).id("home-day-top")
                                 if showSections {
                                     Text("Разделы").font(typeface.font(.title3, weight: .regular)).foregroundStyle(ink)
@@ -560,7 +579,7 @@ struct HomeView: View {
                                         }
                                     }
                                 }
-                            }.padding(.horizontal, 22).padding(.vertical, 16)
+                            }.padding(.horizontal, theme.isRhythm ? 18 : 22).padding(.vertical, theme.isRhythm ? 5 : 16)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
@@ -573,9 +592,11 @@ struct HomeView: View {
                         }
                     }
                 }
-            }.safeAreaInset(edge: .bottom) {
+            }.safeAreaInset(edge: .top, spacing: 0) {
+                if theme.isRhythm { rhythmToolbar }
+            }.safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 6) {
-                    if !showNotes && !showWork && !showSections && !showShopping && (showCalendar || !isBrowsingPast) {
+                    if !theme.isRhythm && !showNotes && !showWork && !showSections && !showShopping && (showCalendar || !isBrowsingPast) {
                         Button {
                             addDate = showCalendar ? calendarDay : selectedHomeDay
                             showAdd = true
@@ -586,6 +607,9 @@ struct HomeView: View {
                         }
                     }
                     Divider().overlay(accent.opacity(0.10))
+                    if theme.isRhythm {
+                        rhythmNavigation
+                    } else {
                     HStack(spacing: 2) {
                         navigationItem("Сегодня", symbol: .today, selected: !showNotes && !showWork && !showSections && !showCalendar && !showShopping) {
                             showNotes = false
@@ -640,6 +664,8 @@ struct HomeView: View {
                             showSettings = true
                         }
                     }.buttonStyle(.plain)
+                    }
+
                 }.padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
                     .background(paper.opacity(0.94))
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
@@ -673,14 +699,64 @@ struct HomeView: View {
         .sheet(item: $dateDraft) { entry in ReminderEditor(reminder: entry.reminder, editing: true, focusDate: entry.due) }
         .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) }; if !store.notebook.notes.isEmpty { NavigationLink { NotebookView().toolbar(.visible, for: .navigationBar).navigationTitle("Сохранённые мысли") } label: { Label("Сохранённые мысли", systemImage: "book.closed") } } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Сводка невыполненных дел без звука каждые 30 минут. Список обновляется при открытии приложения и действиях с напоминаниями; при закрытом приложении может оставаться прежним. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")).foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
     }
+    private var rhythmToolbar: some View {
+        HStack(spacing: 2) {
+            HStack(spacing: 5) {
+                Image(systemName: "sparkle").font(.system(size: 16, weight: .medium)).foregroundStyle(accent)
+                Text("Не забыла?").font(.system(.title3, design: .serif).weight(.medium)).foregroundStyle(ink)
+            }.accessibilityElement(children: .combine)
+            Spacer(minLength: 4)
+            if !showNotes && !showWork && !showShopping && !showCalendar {
+                Button {
+                    showSections.toggle()
+                    if showSections { section = .all }
+                } label: {
+                    Image(systemName: showSections ? "list.bullet.rectangle.fill" : "list.bullet.rectangle")
+                        .font(.system(size: 18)).frame(width: 44, height: 44)
+                }.accessibilityLabel(showSections ? "Вернуться к делам" : "Разделы и история")
+            }
+            Button { notesStore.lock(); showSettings = true } label: {
+                Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 44, height: 44)
+            }.accessibilityLabel("Настройки")
+            if !showNotes && !showWork && !showShopping && !showSections && (showCalendar || !isBrowsingPast) {
+                Button { addDate = showCalendar ? calendarDay : selectedHomeDay; showAdd = true } label: {
+                    Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
+                        .frame(width: 34, height: 34).foregroundStyle(palette.buttonText)
+                        .background(palette.button, in: Circle()).frame(width: 44, height: 44)
+                }.accessibilityLabel("Добавить напоминание")
+            }
+        }.buttonStyle(.plain).foregroundStyle(accent)
+            .padding(.horizontal, 14)
+    }
+
+    private func selectRhythmTab(_ index: Int) {
+        if index != 4 { notesStore.lock() }
+        showNotes = index == 4
+        showWork = index == 2
+        showShopping = index == 3
+        showCalendar = index == 1
+        showSections = false
+        if index == 0 { resetHomeDay() }
+    }
+
+    private var rhythmNavigation: some View {
+        HStack(spacing: 3) {
+            navigationItem("Дела", symbol: .today, selected: !showNotes && !showWork && !showCalendar && !showShopping) { selectRhythmTab(0) }
+            navigationItem("Календарь", symbol: .calendar, selected: showCalendar) { selectRhythmTab(1) }
+            navigationItem("Работа", symbol: .work, selected: showWork) { selectRhythmTab(2) }
+            navigationItem("Покупки", symbol: .shopping, selected: showShopping) { selectRhythmTab(3) }
+            navigationItem("Заметки", symbol: .notes, selected: showNotes) { selectRhythmTab(4) }
+        }.buttonStyle(.plain)
+    }
+
     private func navigationItem(_ title: String, symbol: NavigationGlyph, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 4) {
-                if theme.isLinen { Capsule().fill(selected ? accent : Color.clear).frame(width: 20, height: 2) }
+                if theme.isLinen || theme.isRhythm { Capsule().fill(selected ? accent : Color.clear).frame(width: 20, height: 2) }
                 symbol.stroke(style: StrokeStyle(lineWidth: selected ? 1.55 : 1.35, lineCap: .round, lineJoin: .round))
                     .frame(width: 20, height: 20)
-                    .padding(theme.isWarm ? 5 : 0)
-                    .background { if theme.isWarm && selected { RoundedRectangle(cornerRadius: 9).fill(theme.warmCard) } }
+                    .padding(theme.isRhythm ? 3 : theme.isWarm ? 5 : 0)
+                    .background { if (theme.isWarm || theme.isRhythm) && selected { RoundedRectangle(cornerRadius: 9).fill(theme.warmCard) } }
                     .accessibilityHidden(true)
                 Text(title).font(typeface.font(.caption2)).lineLimit(1).minimumScaleFactor(0.65)
             }.frame(maxWidth: .infinity, minHeight: 44)
@@ -715,7 +791,25 @@ struct HomeView: View {
         let c = Calendar.current
         let isToday = c.isDate(day, inSameDayAs: now)
         return VStack(spacing: 4) {
-            if theme.isModern {
+            if theme.isRhythm {
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)))
+                        .font(typeface.font(.caption, weight: .medium)).foregroundStyle(accent)
+                    HStack {
+                        Text(isToday ? "Сегодня" : day.formatted(.dateTime.day().month(.wide)))
+                            .font(typeface == .standard ? .system(.title, design: .serif) : typeface.font(.title))
+                            .foregroundStyle(ink).accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        ForEach([-1, 1], id: \.self) { direction in
+                            Button { shiftHomeDay(direction) } label: {
+                                Image(systemName: direction < 0 ? "chevron.left" : "chevron.right")
+                                    .font(.system(size: 14, weight: .medium)).frame(width: 44, height: 44)
+                            }.accessibilityLabel(direction < 0 ? "Предыдущий день" : "Следующий день")
+                        }
+                    }.buttonStyle(.plain).foregroundStyle(accent)
+                    rhythmWeek(day, now: now)
+                }
+            } else if theme.isModern {
                 VStack(alignment: .leading, spacing: 10) {
                     Text(day.formatted(.dateTime.weekday(.wide).day().month(.wide)).uppercased())
                         .font(typeface.font(.caption, weight: .semibold)).foregroundStyle(accent)
@@ -766,6 +860,33 @@ struct HomeView: View {
                         .padding(.vertical, 6).padding(.horizontal, 12)
                         .background(accent.opacity(0.08), in: Capsule())
                 }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func rhythmWeek(_ selected: Date, now: Date) -> some View {
+        var c = Calendar.current
+        c.firstWeekday = 2
+        let first = c.dateInterval(of: .weekOfYear, for: selected)?.start ?? selected
+        let days = (0..<7).compactMap { c.date(byAdding: .day, value: $0, to: first) }
+        return HStack(spacing: 4) {
+            ForEach(days, id: \.self) { day in
+                let current = c.isDate(day, inSameDayAs: selected)
+                let entries = ReminderCalendar.dayEntries(WorkPlanner.personal(store.reminders), day: day, calendar: c)
+                Button {
+                    selectedHomeDay = c.isDate(day, inSameDayAs: now) ? nil : day
+                    expandedToday = nil
+                } label: {
+                    VStack(spacing: 4) {
+                        Text(day.formatted(.dateTime.weekday(.abbreviated))).font(typeface.font(.caption2))
+                        Text(String(c.component(.day, from: day))).font(typeface.font(.subheadline, weight: .medium))
+                        Circle().fill(entries.isEmpty ? Color.clear : current ? palette.buttonText : accent)
+                            .frame(width: 4, height: 4)
+                    }.frame(maxWidth: .infinity, minHeight: 55)
+                        .foregroundStyle(current ? palette.buttonText : ink)
+                        .background(current ? palette.button : Color.clear, in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).accessibilityLabel(day.formatted(date: .complete, time: .omitted) + ", дел: \(entries.count)")
+                    .accessibilityAddTraits(current ? .isSelected : [])
             }
         }
     }
@@ -850,7 +971,7 @@ struct HomeView: View {
         })
         let section = currentSection
         let visible = groups[section] ?? []
-        return VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: theme.isRhythm ? 9 : 16) {
             if showSections {
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                     ForEach(ReminderSection.allCases.filter { $0 != .all }) { kind in
@@ -909,7 +1030,9 @@ struct HomeView: View {
                 if theme.isModern && !showSections {
                     let finished = ordered.filter { todayMark($0, now: now) != nil }
                     let remaining = ordered.filter { todayMark($0, now: now) == nil }
-                    if theme.isWarm {
+                    if theme.isRhythm {
+                        rhythmProgress(completed: finished.count, total: ordered.count)
+                    } else if theme.isWarm {
                         warmProgress(completed: finished.count, total: ordered.count)
                     } else {
                     VStack(alignment: .leading, spacing: 9) {
@@ -969,6 +1092,25 @@ struct HomeView: View {
             (scheduled == nil ? r.visibleCompletions.values.filter { c.isDate($0, inSameDayAs: now) }.max() : nil)
     }
 
+    private func rhythmProgress(completed: Int, total: Int) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Твой ритм").font(typeface.font(.headline)).foregroundStyle(ink)
+                Text("Осталось \(total - completed) · \(completed) из \(total) выполнено")
+                    .font(typeface.font(.caption)).foregroundStyle(accent)
+            }
+            Spacer(minLength: 0)
+            ZStack {
+                Circle().stroke(palette.shape, lineWidth: 4)
+                Circle().trim(from: 0, to: CGFloat(completed) / CGFloat(max(1, total)))
+                    .stroke(accent, style: StrokeStyle(lineWidth: 4, lineCap: .round)).rotationEffect(.degrees(-90))
+                Text("\(completed)/\(total)").font(.system(.caption2).weight(.medium)).foregroundStyle(ink)
+            }.frame(width: 43, height: 43).accessibilityHidden(true)
+        }.padding(.horizontal, 12).padding(.vertical, 9)
+            .background(theme.warmCard.opacity(0.55), in: RoundedRectangle(cornerRadius: 15))
+            .accessibilityElement(children: .combine)
+    }
+
     private func warmProgress(completed: Int, total: Int) -> some View {
         HStack(spacing: 14) {
             VStack(alignment: .leading, spacing: 9) {
@@ -990,6 +1132,14 @@ struct HomeView: View {
             }
             if reminders.isEmpty {
                 Text("Нет дел").font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+            } else if theme.isRhythm {
+                VStack(spacing: 0) {
+                    ForEach(Array(reminders.enumerated()), id: \.element.id) { index, reminder in
+                        if index > 0 { Divider().overlay(palette.shape.opacity(0.6)) }
+                        todayRow(reminder, now: now)
+                        if expandedToday == reminder.id { reminderCard(reminder, now: now).padding(.bottom, 5) }
+                    }
+                }
             } else if theme.isWarm {
                 VStack(spacing: 9) {
                     ForEach(reminders) { reminder in
@@ -1062,9 +1212,9 @@ struct HomeView: View {
                     expandedToday = expandedToday == r.id ? nil : r.id
                 } label: {
                     HStack(alignment: .center, spacing: 8) {
-                        if !theme.isLinen { ReminderIconTile(icon: icon, size: 36) }
+                        if !theme.isLinen { ReminderIconTile(icon: icon, size: theme.isRhythm ? 30 : 36) }
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(r.title).font(typeface.font(.body, weight: .regular))
+                            Text(r.title).font(typeface.font(theme.isRhythm ? .subheadline : .body, weight: .regular))
                                 .foregroundStyle(ink)
                                 .strikethrough(marked != nil)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -1091,14 +1241,14 @@ struct HomeView: View {
                                 .font(typeface.font(.caption)).monospacedDigit().foregroundStyle(accent)
                                 .lineLimit(1).minimumScaleFactor(0.7)
                         }
-                    }.padding(.vertical, theme.isModern ? 14 : 10).padding(.leading, theme.isLinen ? 0 : 11).padding(.trailing, theme.isLinen ? 14 : 0)
+                    }.padding(.vertical, theme.isRhythm ? 6 : theme.isModern ? 14 : 10).padding(.leading, theme.isLinen || theme.isRhythm ? 0 : 11).padding(.trailing, theme.isLinen ? 14 : 0)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                     .accessibilityHint("Открыть подробности и действия")
                 if !theme.isLinen { markButton }
             }
-            .background(theme.isWarm ? (marked != nil ? theme.finishedCard : theme.panel) : (theme.isLinen ? (showSections ? theme.panel : Color.clear) : Color.white.opacity(0.91)), in: RoundedRectangle(cornerRadius: 17))
+            .background(theme.isRhythm ? Color.clear : theme.isWarm ? (marked != nil ? theme.finishedCard : theme.panel) : (theme.isLinen ? (showSections ? theme.panel : Color.clear) : Color.white.opacity(0.91)), in: RoundedRectangle(cornerRadius: 17))
             .overlay { if theme.isWarm && marked == nil { RoundedRectangle(cornerRadius: 17).strokeBorder(palette.shape, lineWidth: 1) } }
             .overlay(alignment: .leading) {
                 if !theme.isModern { Capsule().fill(icon.tint.opacity(0.45)).frame(width: 3).padding(.vertical, 12) }
@@ -1217,7 +1367,9 @@ private struct HistoryEntry: Identifiable {
 private struct WorkPlannerView: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @State private var selectedDay: Date? = nil
     @State private var monthMode = false
     @State private var draft: Reminder?
@@ -1237,14 +1389,21 @@ private struct WorkPlannerView: View {
             let now = context.date
             let day = calendar.startOfDay(for: selectedDay ?? now)
             ScrollView {
-                VStack(alignment: .leading, spacing: 15) {
+                VStack(alignment: .leading, spacing: theme.isRhythm ? 9 : 15) {
                     HStack {
                         Text("Работа")
-                            .font(theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.largeTitle))
+                            .font(theme.isRhythm && typeface == .standard ? .system(.title, design: .serif) : theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.largeTitle))
                             .foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
                         Spacer()
                         Button("Сегодня") { selectedDay = nil; monthMode = false }
                             .font(typeface.font(.subheadline)).foregroundStyle(palette.accent)
+                        if theme.isRhythm {
+                            Button { add(on: day, now: now) } label: {
+                                Image(systemName: "plus").font(.system(size: 16, weight: .medium))
+                                    .frame(width: 34, height: 34).foregroundStyle(palette.buttonText)
+                                    .background(palette.button, in: Circle()).frame(width: 44, height: 44)
+                            }.buttonStyle(.plain).accessibilityLabel("Добавить задачу")
+                        }
                     }
                     Picker("Период", selection: $monthMode) {
                         Text("День").tag(false)
@@ -1272,12 +1431,12 @@ private struct WorkPlannerView: View {
                 }.padding(.horizontal, 18).padding(.vertical, 12)
             }
             .safeAreaInset(edge: .bottom) {
-                Button { add(on: day, now: now) } label: {
+                if !theme.isRhythm { Button { add(on: day, now: now) } label: {
                     Label("Добавить задачу", systemImage: "plus")
                         .font(typeface.font(.body, weight: .medium)).frame(maxWidth: .infinity, minHeight: 46)
                         .foregroundStyle(palette.buttonText).background(palette.button, in: RoundedRectangle(cornerRadius: 11))
                 }.padding(.horizontal, 10).padding(.vertical, 4)
-                .background(palette.paper.opacity(0.94))
+                .background(palette.paper.opacity(0.94)) }
             }
         }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r) }
@@ -1342,7 +1501,7 @@ private struct WorkPlannerView: View {
                 .tint(theme.isWarm ? theme.sage : palette.accent)
             Text(entries.isEmpty ? "Пока нет запланированных задач" : done == entries.count ? "Все задачи выполнены" : "Осталось: \(entries.count - done)")
                 .font(typeface.font(.caption)).foregroundStyle(.secondary)
-        }.foregroundStyle(palette.ink).padding(14).background(theme.isWarm ? theme.warmCard : theme.panel, in: RoundedRectangle(cornerRadius: 15))
+        }.foregroundStyle(palette.ink).padding(theme.isRhythm ? 9 : 14).background(theme.isWarm || theme.isRhythm ? theme.warmCard.opacity(theme.isRhythm ? 0.55 : 1) : theme.panel, in: RoundedRectangle(cornerRadius: 15))
     }
 
     private func daily(day: Date, now: Date) -> some View {
@@ -1350,7 +1509,7 @@ private struct WorkPlannerView: View {
         let overdue = calendar.isDate(day, inSameDayAs: now) ? WorkPlanner.overdue(store.reminders, now: now, calendar: calendar) : []
         let week = calendar.dateInterval(of: .weekOfYear, for: day)?.start ?? day
         let days = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: week) }
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: theme.isRhythm ? 6 : 12) {
             header(day.formatted(.dateTime.weekday(.wide).day().month(.wide)), day: day, unit: .day)
             HStack(spacing: 3) {
                 ForEach(days, id: \.self) { date in
@@ -1381,7 +1540,7 @@ private struct WorkPlannerView: View {
         let count = calendar.range(of: .day, in: .month, for: month)?.count ?? 31
         let leading = (calendar.component(.weekday, from: month) + 5) % 7
         let dates = (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: month) }
-        return VStack(alignment: .leading, spacing: 12) {
+        return VStack(alignment: .leading, spacing: theme.isRhythm ? 6 : 12) {
             header(month.formatted(.dateTime.month(.wide).year()), day: month, unit: .month)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 3) {
                 ForEach(["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"], id: \.self) { Text($0).font(typeface.font(.caption2)).foregroundStyle(.secondary) }
@@ -1469,17 +1628,20 @@ private struct WorkPlannerView: View {
                         Label("Редактировать", systemImage: "pencil")
                     }
                 } label: {
-                    Image(systemName: "ellipsis").foregroundStyle(palette.accent).frame(width: 32, height: 44)
+                    Image(systemName: "ellipsis").foregroundStyle(palette.accent).frame(width: theme.isRhythm ? 44 : 32, height: 44)
                 }.buttonStyle(.plain).accessibilityLabel("Действия с задачей")
             }
-        }.padding(.trailing, 4).background(entry.completed && theme.isWarm ? theme.finishedCard : theme.panel, in: RoundedRectangle(cornerRadius: 11))
+        }.padding(.trailing, 4).background(theme.isRhythm ? Color.clear : entry.completed && theme.isWarm ? theme.finishedCard : theme.panel, in: RoundedRectangle(cornerRadius: 11))
+            .overlay(alignment: .bottom) { if theme.isRhythm { Divider().overlay(palette.shape.opacity(0.55)) } }
     }
 }
 
 private struct ReminderCalendarView: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @Binding var selectedDay: Date
     let onEdit: (CalendarReminderEntry) -> Void
     let onRestore: (HistoryEntry) -> Void
@@ -1503,9 +1665,9 @@ private struct ReminderCalendarView: View {
         let dates = (0..<count).compactMap { calendar.date(byAdding: .day, value: $0, to: month) }
         let entries = grouped[calendar.startOfDay(for: selectedDay)] ?? []
         return ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: theme.isRhythm ? 10 : 16) {
                 HStack {
-                    Text("Календарь").font(theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.title3)).foregroundStyle(palette.ink)
+                    Text("Календарь").font(theme.isRhythm && typeface == .standard ? .system(.title, design: .serif) : theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.title3)).foregroundStyle(palette.ink)
                     Spacer()
                     Button("Сегодня") { selectedDay = calendar.startOfDay(for: Date()) }
                         .font(typeface.font(.subheadline)).foregroundStyle(palette.accent)
@@ -1584,14 +1746,14 @@ private struct ReminderCalendarView: View {
                     HStack(spacing: 8) {
                         ReminderIconTile(icon: r.resolvedIcon, size: 36)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(r.title).font(typeface.font(.body)).foregroundStyle(palette.ink).strikethrough(entry.completed)
+                            Text(r.title).font(typeface.font(theme.isRhythm ? .subheadline : .body)).foregroundStyle(palette.ink).strikethrough(entry.completed)
                             if !r.note(on: entry.due).isEmpty {
                                 Text(r.note(on: entry.due)).font(typeface.font(.subheadline)).foregroundStyle(palette.accent)
                             }
                             Text(entry.completed ? "Выполнено" : !r.enabled ? "Отключено" : entry.date < Date() ? "Нет отметки" : r.repeatCaption)
                                 .font(typeface.font(.caption)).foregroundStyle(.secondary)
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                    }.padding(10).contentShape(Rectangle())
+                    }.padding(theme.isRhythm ? 5 : 10).contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Button {
                     if entry.completed, canRestore, let mark = r.completed[r.key(entry.due)] {
@@ -1605,7 +1767,7 @@ private struct ReminderCalendarView: View {
                         .frame(width: 44, height: 44)
                 }.buttonStyle(.plain).disabled(!eligible && !canRestore)
                     .accessibilityLabel(entry.completed ? "Вернуть напоминание" : r.medication ? "Приняла" : "Готово")
-            }.background(theme.isModern ? theme.panel : Color.white.opacity(0.91), in: RoundedRectangle(cornerRadius: theme.isLinen ? 11 : 17))
+            }.background(theme.isRhythm ? Color.clear : theme.isModern ? theme.panel : Color.white.opacity(0.91), in: RoundedRectangle(cornerRadius: theme.isLinen ? 11 : 17))
         }
     }
 }
@@ -1660,7 +1822,9 @@ private struct ReminderIconPicker: View {
 }
 struct ReminderEditor: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     private var palette: Palette { theme.palette }
     private var paper: Color { palette.paper }
     private var ink: Color { palette.ink }
@@ -1674,6 +1838,9 @@ struct ReminderEditor: View {
     @State private var conversionError = false
     @State private var confirmDelete = false
     @State private var custom = false
+    @State private var editorDetails = false
+    @State private var editorNotes = false
+    @State private var editorPause = false
     @State private var intervalText: String
     @State private var retryText: String
     @State private var noteDay: Date
@@ -1725,6 +1892,14 @@ struct ReminderEditor: View {
     }
     private var dateNoteSection: some View {
         Section {
+            if theme.isRhythm { DisclosureGroup("Примечание на дату", isExpanded: $editorNotes) { dateNoteFields } }
+            else { dateNoteFields }
+        } header: { if !theme.isRhythm { Text("Примечание на конкретную дату") } } footer: {
+            if !theme.isRhythm || editorNotes { Text("Появится в уведомлениях этой даты. Текст остальных напоминаний не изменится.") }
+        }
+    }
+    private var dateNoteFields: some View {
+        Group {
             DatePicker("Дата примечания", selection: $noteDay, displayedComponents: .date)
             TextField("Например, пополнить на 70 000 ₽", text: Binding(
                 get: { reminder.note(on: noteDay) },
@@ -1742,12 +1917,18 @@ struct ReminderEditor: View {
                     }
                 }
             }
-        } header: { Text("Примечание на конкретную дату") } footer: {
-            Text("Появится в уведомлениях этой даты. Текст остальных напоминаний не изменится.")
         }
     }
     private var pauseSection: some View {
         Section {
+            if theme.isRhythm { DisclosureGroup("Праздники и паузы", isExpanded: $editorPause) { pauseFields } }
+            else { pauseFields }
+        } header: { if !theme.isRhythm { Text("Исключения из расписания") } } footer: {
+            if !theme.isRhythm || editorPause { Text("Пауза действует только для этого напоминания. Повторы возобновятся по прежнему расписанию. Праздничные переносы учтены на 2027 год; в других годах — фиксированные федеральные праздники.") }
+        }
+    }
+    private var pauseFields: some View {
+        Group {
             Toggle("Пропускать праздничные дни", isOn: $reminder.skipHolidays)
             Button {
                 let range = ReminderPause(from: noteDay, through: noteDay)
@@ -1773,8 +1954,6 @@ struct ReminderEditor: View {
                     }.buttonStyle(.borderless).accessibilityLabel("Удалить паузу " + range.caption)
                 }
             }
-        } header: { Text("Исключения из расписания") } footer: {
-            Text("Пауза действует только для этого напоминания. Повторы возобновятся по прежнему расписанию. Праздничные переносы учтены на 2027 год; в других годах — фиксированные федеральные праздники.")
         }
         .onChange(of: pauseFrom) { newDate in
             if Calendar.current.startOfDay(for: pauseThrough) < Calendar.current.startOfDay(for: newDate) { pauseThrough = newDate }
@@ -1832,39 +2011,7 @@ struct ReminderEditor: View {
         (reminder.rule != .selected || !reminder.weekdays.isEmpty) && intervalValid && retryValid &&
         (sourceThoughtID == nil || reminder.start > Date()) && (!changedMove || (moveDate > Date() && !reminder.isSuspended(on: moveDate)))
     }
-    var body: some View {
-        NavigationStack {
-            Form {
-                if focusDate != nil { dateNoteSection }
-                if reminder.isWork {
-                    Section("Рабочая задача") {
-                        TextField("Название задачи", text: $reminder.title, axis: .vertical).lineLimit(2...5)
-                        if !singleOccurrence {
-                            Picker("Тип", selection: Binding(get: { reminder.rule != .once }, set: { regular in
-                                reminder.rule = regular ? .daily : .once
-                            })) {
-                                Text("Разовая").tag(false)
-                                Text("Регулярная").tag(true)
-                            }.pickerStyle(.segmented)
-                        }
-                        TextField("Примечание (необязательно)", text: Binding(get: { reminder.workNote ?? "" }, set: { reminder.workNote = $0 }), axis: .vertical).lineLimit(2...5)
-                    }
-                } else {
-                Section("О чём напомнить?") { TextField("Напиши, о чём тебе напомнить…", text: $reminder.title, axis: .vertical).lineLimit(2...5); Picker("Тип напоминания", selection: $reminder.medication) { Text("Обычное").tag(false); Text("Приём лекарства").tag(true) }; Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0, character: store.character)).font(typeface.font(.footnote)).foregroundStyle(.secondary) } }
-                Section {
-                    ReminderIconPicker(reminder: $reminder, typeface: typeface, accent: accent)
-                }
-                }
-                if !reminder.isWork {
-                Section {
-                    Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
-                    if reminder.automaticRetry {
-                        RetryIntervalField(value: $retryText)
-                    }
-                } footer: {
-                    Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Уведомление придёт один раз.")
-                }
-                }
+    private var scheduleSection: some View {
                 Section("Когда") {
                     if moveDue != nil && !reminder.medication {
                         Picker("Изменить дату", selection: $wholeSchedule) {
@@ -1925,10 +2072,93 @@ struct ReminderEditor: View {
                     }
                     }
                 }
+    }
+    private var personalDetails: some View {
+        Group {
+            Toggle("Менять фразу", isOn: $reminder.vary)
+            if reminder.vary || reminder.medication {
+                Text(reminder.body(at: 0, character: store.character)).font(typeface.font(.footnote)).foregroundStyle(.secondary)
+            }
+            ReminderIconPicker(reminder: $reminder, typeface: typeface, accent: accent)
+        }
+    }
+
+    @ViewBuilder private var rhythmEditorFields: some View {
+                    Section {
+                        TextField(reminder.isWork ? "Название задачи" : "О чём напомнить?", text: $reminder.title, axis: .vertical)
+                            .lineLimit(1...4).font(typeface.font(.headline))
+                        if !reminder.isWork {
+                            Picker("Тип", selection: $reminder.medication) {
+                                Text("Обычное").tag(false); Text("Приём лекарства").tag(true)
+                            }.pickerStyle(.menu)
+                        }
+                        if reminder.isWork && !singleOccurrence {
+                            Picker("Тип", selection: Binding(get: { reminder.rule != .once }, set: { regular in
+                                reminder.rule = regular ? .daily : .once
+                            })) {
+                                Text("Разовая").tag(false); Text("Регулярная").tag(true)
+                            }.pickerStyle(.segmented)
+                        }
+                    }
+                    scheduleSection
+                    if !reminder.isWork {
+                        Section {
+                            Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
+                            if reminder.automaticRetry { RetryIntervalField(value: $retryText) }
+                        }
+                    }
+                    Section {
+                        DisclosureGroup("Дополнительно", isExpanded: $editorDetails) {
+                            if reminder.isWork {
+                                TextField("Примечание", text: Binding(get: { reminder.workNote ?? "" }, set: { reminder.workNote = $0 }), axis: .vertical).lineLimit(1...5)
+                            } else { personalDetails }
+                        }
+                    }
+                    dateNoteSection
+    }
+    @ViewBuilder private var legacyEditorFields: some View {
+                if focusDate != nil { dateNoteSection }
+                if reminder.isWork {
+                    Section("Рабочая задача") {
+                        TextField("Название задачи", text: $reminder.title, axis: .vertical).lineLimit(2...5)
+                        if !singleOccurrence {
+                            Picker("Тип", selection: Binding(get: { reminder.rule != .once }, set: { regular in
+                                reminder.rule = regular ? .daily : .once
+                            })) {
+                                Text("Разовая").tag(false)
+                                Text("Регулярная").tag(true)
+                            }.pickerStyle(.segmented)
+                        }
+                        TextField("Примечание (необязательно)", text: Binding(get: { reminder.workNote ?? "" }, set: { reminder.workNote = $0 }), axis: .vertical).lineLimit(2...5)
+                    }
+                } else {
+                Section("О чём напомнить?") { TextField("Напиши, о чём тебе напомнить…", text: $reminder.title, axis: .vertical).lineLimit(2...5); Picker("Тип напоминания", selection: $reminder.medication) { Text("Обычное").tag(false); Text("Приём лекарства").tag(true) }; Toggle("Менять фразу", isOn: $reminder.vary); if reminder.vary || reminder.medication { Text(reminder.body(at: 0, character: store.character)).font(typeface.font(.footnote)).foregroundStyle(.secondary) } }
+                Section {
+                    ReminderIconPicker(reminder: $reminder, typeface: typeface, accent: accent)
+                }
+                }
+                if !reminder.isWork {
+                Section {
+                    Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
+                    if reminder.automaticRetry {
+                        RetryIntervalField(value: $retryText)
+                    }
+                } footer: {
+                    Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Уведомление придёт один раз.")
+                }
+                }
+                scheduleSection
                 if focusDate == nil { dateNoteSection }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if theme.isRhythm { rhythmEditorFields }
+                else { legacyEditorFields }
                 if reminder.rule != .once && !reminder.medication { pauseSection }
                 if editing { Section { Toggle(reminder.isWork ? "Задача включена" : "Напоминание включено", isOn: $reminder.enabled); Button(reminder.isWork ? "Удалить задачу" : "Удалить напоминание", role: .destructive) { confirmDelete = true } } }
-            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle(editing ? "Редактировать" : (reminder.isWork ? "Новая рабочая задача" : "Новое напоминание")).navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { saveDraft() }.disabled(!valid) } }.confirmationDialog("Что удалить?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(theme.isRhythm ? .callout : .body)).tint(accent).navigationTitle(editing ? "Редактировать" : (reminder.isWork ? "Новая рабочая задача" : theme.isRhythm ? "Новое дело" : "Новое напоминание")).navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .cancellationAction) { Button("Отмена") { dismiss() } }; ToolbarItem(placement: .confirmationAction) { Button("Сохранить") { saveDraft() }.disabled(!valid) } }.confirmationDialog("Что удалить?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Текущие и будущие · оставить историю", role: .destructive) { store.archiveReminder(reminder.id); dismiss() }
                 Button("Всё, включая выполненные", role: .destructive) { store.remove(reminder.id); dismiss() }
                 if let due = occurrenceToSkip {
@@ -1946,7 +2176,7 @@ struct ReminderEditor: View {
         .alert("Не удалось перенести напоминание", isPresented: $moveError) {
             Button("OK", role: .cancel) {}
         } message: { Text("Проверь, что напоминание ещё не выполнено, а новая дата — в будущем и вне паузы.") }
-        .onAppear { custom = !reminder.customTimes.isEmpty }
+        .onAppear { custom = !reminder.customTimes.isEmpty; editorNotes = focusDate != nil }
         .onChange(of: intervalText) { text in
             if customInterval, let n = Int(text), (1...intervalLimit).contains(n) { reminder.interval = n }
         }
@@ -1958,7 +2188,9 @@ struct ReminderEditor: View {
 
 private struct ShoppingListView: View {
     @EnvironmentObject private var store: ReminderStore
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var name = ""
     @State private var editing: ShoppingItem?
@@ -1980,7 +2212,7 @@ private struct ShoppingListView: View {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Список покупок").font(typeface.font(.headline, weight: .regular))
+                        Text("Список покупок").font(theme.isRhythm && typeface == .standard ? .system(.title, design: .serif) : typeface.font(.headline, weight: .regular))
                             .foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
                         Text("Осталось купить: \(store.shopping.pending.count)")
                             .font(typeface.font(.caption)).foregroundStyle(.secondary)
@@ -2109,12 +2341,15 @@ private struct ShoppingListView: View {
                 Image(systemName: "ellipsis").foregroundStyle(palette.accent)
                     .frame(width: 44, height: 44)
             }.accessibilityLabel("Действия: " + item.name)
-        }.background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 12))
+        }.background(theme.isRhythm ? Color.clear : .white.opacity(0.91), in: RoundedRectangle(cornerRadius: 12))
+            .overlay(alignment: .bottom) { if theme.isRhythm { Divider().overlay(palette.shape.opacity(0.55)) } }
     }
 }
 private struct NotebookView: View {
     @EnvironmentObject private var store: ReminderStore
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var draft: Thought?
     @State private var converting: Thought?
@@ -2191,7 +2426,9 @@ private struct NotebookView: View {
 private struct ThoughtEditor: View {
     @EnvironmentObject private var store: ReminderStore
     @Environment(\.dismiss) private var dismiss
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var note: Thought
     @State private var confirmDelete = false
@@ -2241,7 +2478,9 @@ private struct ThoughtEditor: View {
 }
 private struct CharacterSettings: View {
     @EnvironmentObject private var store: ReminderStore
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var example = 0
     @State private var medication = false
@@ -2295,7 +2534,9 @@ private struct CharacterSettings: View {
 private struct SoundSettings: View {
     @EnvironmentObject private var store: ReminderStore
     @Environment(\.scenePhase) private var phase
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var previewing = false
     @State private var message: String?
@@ -2417,7 +2658,9 @@ private struct RetryIntervalField: View {
 
 private struct RetryDefaultsSettings: View {
     @AppStorage(Reminder.retryDefaultKey) private var defaultMinutes = 10
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var value = ""
     var body: some View {
@@ -2449,7 +2692,9 @@ private struct PersonalNotesView: View {
     @ObservedObject var notes: NotesStore
     @EnvironmentObject private var store: ReminderStore
     @Environment(\.scenePhase) private var phase
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var inVault = false
     @State private var search = ""
@@ -2548,11 +2793,11 @@ private struct PersonalNotesView: View {
     }
     private func header(_ title: String) -> some View {
         Text(title)
-            .font(theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.largeTitle))
+            .font(theme.isRhythm && typeface == .standard ? .system(.title, design: .serif) : theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.largeTitle))
             .foregroundStyle(p.ink).accessibilityAddTraits(.isHeader)
     }
     private func listViewBody() -> some View {
-        VStack(alignment: .leading, spacing: 15) {
+        VStack(alignment: .leading, spacing: theme.isRhythm ? 10 : 15) {
             if inVault {
                 HStack {
                     Button { notes.lock(); inVault = false; clearFilter() } label: { Label("Заметки", systemImage: "chevron.left") }
@@ -2642,7 +2887,7 @@ private struct PersonalNotesView: View {
         Button { start(note) } label: {
             VStack(alignment: .leading, spacing: 7) {
                 HStack {
-                    Text(note.displayTitle).font(typeface.font(.headline)).lineLimit(2)
+                    Text(note.displayTitle).font(typeface.font(theme.isRhythm ? .subheadline : .headline, weight: .medium)).lineLimit(2)
                     Spacer()
                     if note.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(p.accent) }
                     Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.accent)
@@ -2661,9 +2906,10 @@ private struct PersonalNotesView: View {
                     } else { Text("Дата не назначена") }
                     if store.noteReminderDate(note.id) != nil { Image(systemName: "bell") }
                 }.font(typeface.font(.caption)).foregroundStyle(p.accent)
-            }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
-                .background(note.pinned ? (theme.isWarm ? theme.finishedCard : p.shape.opacity(0.65)) : theme.panel,
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(theme.isRhythm ? 9 : 13)
+                .background(note.pinned ? (theme.isWarm ? theme.finishedCard : p.shape.opacity(0.65)) : theme.isRhythm ? Color.clear : theme.panel,
                             in: RoundedRectangle(cornerRadius: 13))
+                .overlay(alignment: .bottom) { if theme.isRhythm { Divider().overlay(p.shape.opacity(0.55)) } }
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
@@ -2675,7 +2921,7 @@ private struct PersonalNotesView: View {
         let draft = draftBinding
         let isExisting = notes.file.normal.contains { $0.id == editor?.id } || notes.privateNotes.contains { $0.id == editor?.id }
         return ScrollView {
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: theme.isRhythm ? 10 : 15) {
                 HStack {
                     header(isExisting ? "Заметка" : "Новая заметка")
                     Spacer()
@@ -2765,7 +3011,9 @@ private struct NotesGate: View {
     let cancel: () -> Void
     let success: () -> Void
     @Environment(\.scenePhase) private var phase
-    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var password = ""
     @State private var confirmation = ""
