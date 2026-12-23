@@ -298,6 +298,30 @@ import EventKit
         save()
         Task { await authorizeAndPlan() }
     }
+    func noteReminderDate(_ id: UUID) -> Date? {
+        reminders.first { $0.id == id && $0.noteLinkPreference == true && $0.enabled && !$0.archived }?.start
+    }
+    // Only the generic title and trigger time leave the notebook. Never copy text, title or category.
+    @discardableResult
+    func setNoteReminder(_ id: UUID, fire: Date?) -> Bool {
+        guard remindersReadable else { return false }
+        let existing = reminders.first { $0.id == id }
+        guard existing == nil || existing?.noteLinkPreference == true else { return false }
+        if let fire {
+            if let existing, existing.start == fire && existing.enabled && !existing.archived { return true }
+            guard fire > Date() else { return false }
+            var reminder = Reminder()
+            reminder.id = id
+            reminder.title = "Проверить заметку"
+            reminder.noteLinkPreference = true
+            reminder.chosenIcon = .other
+            reminder.start = fire
+            reminder.rule = .once
+            reminder.automaticRetry = false
+            upsert(reminder)
+        } else if existing != nil { remove(id) }
+        return true
+    }
     func saveMovedOccurrence(_ draft: Reminder, due: Date, target: Date) -> Bool {
         guard remindersReadable, let i = reminders.firstIndex(where: { $0.id == draft.id }) else { return false }
         let live = reminders[i]

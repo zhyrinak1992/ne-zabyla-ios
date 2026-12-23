@@ -421,7 +421,7 @@ struct BrandedSplashView: View {
 // One consistent, fine outline weight for the six navigation destinations.
 // The feather is original app artwork, rather than a font-dependent symbol.
 private enum NavigationGlyph: Shape {
-    case today, calendar, sections, shopping, thoughts, work, settings
+    case today, calendar, sections, shopping, thoughts, work, notes, settings
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -482,6 +482,9 @@ private enum NavigationGlyph: Shape {
             move(8.5, 7.5); line(8.5, 4.5); line(15.5, 4.5); line(15.5, 7.5)
             move(3, 12.5); line(10, 12.5); move(14, 12.5); line(21, 12.5)
             p.addRoundedRect(in: CGRect(x: 10, y: 11.5, width: 4, height: 3), cornerSize: CGSize(width: 0.5, height: 0.5))
+        case .notes:
+            p.addRoundedRect(in: CGRect(x: 4, y: 2.5, width: 16, height: 19), cornerSize: CGSize(width: 2, height: 2))
+            for y in [7.0, 12.0, 17.0] as [CGFloat] { move(8, y); line(16, y) }
         case .settings:
             for (y, x) in [(6.0, 8.0), (12.0, 16.0), (18.0, 10.5)] as [(CGFloat, CGFloat)] {
                 move(3.0, y); line(x - 2.0, y)
@@ -510,6 +513,8 @@ struct HomeView: View {
     @State private var showShopping = false
     @State private var showCalendar = false
     @State private var showWork = false
+    @State private var showNotes = false
+    @StateObject private var notesStore = NotesStore()
     @State private var calendarDay = Calendar.current.startOfDay(for: Date())
     // nil follows the real current day, including after midnight.
     @State private var selectedHomeDay: Date? = nil
@@ -524,7 +529,9 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             Group {
-                if showWork {
+                if showNotes {
+                    PersonalNotesView(notes: notesStore)
+                } else if showWork {
                     WorkPlannerView()
                 } else if showShopping {
                     ShoppingListView()
@@ -567,7 +574,7 @@ struct HomeView: View {
                 }
             }.safeAreaInset(edge: .bottom) {
                 VStack(spacing: 6) {
-                    if !showWork && !showSections && !showShopping && (showCalendar || !isBrowsingPast) {
+                    if !showNotes && !showWork && !showSections && !showShopping && (showCalendar || !isBrowsingPast) {
                         Button {
                             addDate = showCalendar ? calendarDay : selectedHomeDay
                             showAdd = true
@@ -579,7 +586,9 @@ struct HomeView: View {
                     }
                     Divider().overlay(accent.opacity(0.10))
                     HStack(spacing: 2) {
-                        navigationItem("Сегодня", symbol: .today, selected: !showWork && !showSections && !showCalendar && !showShopping) {
+                        navigationItem("Сегодня", symbol: .today, selected: !showNotes && !showWork && !showSections && !showCalendar && !showShopping) {
+                            showNotes = false
+                            notesStore.lock()
                             showWork = false
                             showShopping = false
                             showSections = false
@@ -587,30 +596,48 @@ struct HomeView: View {
                             resetHomeDay()
                         }
                         navigationItem("Календарь", symbol: .calendar, selected: showCalendar) {
+                            showNotes = false
+                            notesStore.lock()
                             showWork = false
                             showShopping = false
                             showSections = false
                             showCalendar = true
                         }
                         navigationItem("Разделы", symbol: .sections, selected: showSections && !showShopping) {
+                            showNotes = false
+                            notesStore.lock()
                             showWork = false
                             showShopping = false
                             showCalendar = false
                             showSections = true
                         }
                         navigationItem("Покупки", symbol: .shopping, selected: showShopping) {
+                            showNotes = false
+                            notesStore.lock()
                             showWork = false
                             showSections = false
                             showCalendar = false
                             showShopping = true
                         }
                         navigationItem("Работа", symbol: .work, selected: showWork) {
+                            showNotes = false
+                            notesStore.lock()
                             showSections = false
                             showShopping = false
                             showCalendar = false
                             showWork = true
                         }
-                        navigationItem("Настройки", symbol: .settings, selected: false) { showSettings = true }
+                        navigationItem("Заметки", symbol: .notes, selected: showNotes) {
+                            showSections = false
+                            showShopping = false
+                            showCalendar = false
+                            showWork = false
+                            showNotes = true
+                        }
+                        navigationItem("Настройки", symbol: .settings, selected: false) {
+                            notesStore.lock()
+                            showSettings = true
+                        }
                     }.buttonStyle(.plain)
                 }.padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 4)
                     .background(paper.opacity(0.94))
@@ -2380,3 +2407,389 @@ private struct RetryDefaultsSettings: View {
 }
 
 
+
+// A separate multiple-note notebook. Closed titles and bodies never enter
+// the normal list, search index, reminder text, or app-switcher preview.
+private struct PersonalNotesView: View {
+    @ObservedObject var notes: NotesStore
+    @EnvironmentObject private var store: ReminderStore
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var inVault = false
+    @State private var search = ""
+    @State private var category: String? = nil
+    @State private var editor: PersonalNote?
+    @State private var editingPrivate = false
+    @State private var protectDraft = false
+    @State private var showGate = false
+    @State private var noteToDelete: PersonalNote?
+    @State private var error: String?
+    @State private var remind = false
+    @State private var reminderDate = Date().addingTimeInterval(3600)
+    private var p: Palette { theme.palette }
+    private var categories: [String] {
+        let base = ["Здоровье", "Дом", "Работа", "Личное"]
+        let extra = (inVault ? notes.privateNotes : notes.file.normal).map(\.category).filter { !base.contains($0) && !$0.isEmpty }
+        return base + Array(Set(extra)).sorted()
+    }
+    private var visibleNotes: [PersonalNote] {
+        PersonalNote.ordered(inVault ? notes.privateNotes : notes.file.normal, query: search, category: category)
+    }
+
+    var body: some View {
+        Group {
+            if !notes.readable {
+                VStack(spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle")
+                    Text("Блокнот недоступен. Сохранённые данные не будут перезаписаны.")
+                }.padding(24)
+            } else if showGate || (inVault && !notes.unlocked) {
+                NotesGate(notes: notes, cancel: {
+                    notes.lock(); showGate = false
+                    if inVault { inVault = false; clearFilter() }
+                }, success: { showGate = false })
+                .id(inVault)
+            } else if editor != nil {
+                editView
+            } else {
+                listView
+            }
+        }
+        .background { BrandBackground() }
+        .foregroundStyle(p.ink)
+        .font(typeface.font(.body))
+        .tint(p.accent)
+        .overlay {
+            if phase != .active && (inVault || editingPrivate || protectDraft || showGate) {
+                p.paper.ignoresSafeArea().overlay {
+                    Image(systemName: "lock.fill").font(.largeTitle).foregroundStyle(p.accent)
+                }.accessibilityHidden(true)
+            }
+        }
+        .onChange(of: phase) { value in
+            if value == .background { closeSensitive() }
+            else if value == .inactive && notes.unlocked && !notes.busy { closeSensitive() }
+        }
+        .onChange(of: notes.unlocked) { value in
+            if !value && (inVault || editingPrivate || protectDraft) {
+                editor = nil; noteToDelete = nil; showGate = false; clearFilter()
+            }
+        }
+        .onDisappear { closeSensitive() }
+        .alert("Не удалось выполнить действие", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("Хорошо", role: .cancel) { error = nil }
+        } message: { Text(error ?? "") }
+        .confirmationDialog("Удалить заметку?", isPresented: Binding(get: { noteToDelete != nil }, set: { if !$0 { noteToDelete = nil } }), titleVisibility: .visible) {
+            Button("Удалить", role: .destructive) {
+                if let note = noteToDelete {
+                    do {
+                        try notes.delete(note.id, protected: inVault || editingPrivate)
+                        if !store.setNoteReminder(note.id, fire: nil) { error = "Напоминание не удалось удалить." }
+                        editor = nil
+                    } catch { self.error = error.localizedDescription }
+                }
+                noteToDelete = nil
+            }
+            Button("Отмена", role: .cancel) { noteToDelete = nil }
+        }
+    }
+
+    private func closeSensitive() {
+        notes.lock()
+        if inVault || editingPrivate || protectDraft || showGate {
+            editor = nil; showGate = false; noteToDelete = nil; clearFilter()
+            editingPrivate = false; protectDraft = false
+        }
+    }
+    private func clearFilter() { search = ""; category = nil }
+    private func start(_ note: PersonalNote = PersonalNote()) {
+        editingPrivate = inVault
+        protectDraft = inVault
+        let date = store.noteReminderDate(note.id)
+        remind = date != nil
+        reminderDate = date ?? Date().addingTimeInterval(3600)
+        editor = note
+    }
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(theme.isModern && typeface == .standard ? .system(.largeTitle, design: .serif) : typeface.font(.largeTitle))
+            .foregroundStyle(p.ink).accessibilityAddTraits(.isHeader)
+    }
+    private func listViewBody() -> some View {
+        VStack(alignment: .leading, spacing: 15) {
+            if inVault {
+                HStack {
+                    Button { notes.lock(); inVault = false; clearFilter() } label: { Label("Заметки", systemImage: "chevron.left") }
+                    Spacer()
+                    Button { notes.lock(); clearFilter() } label: { Label("Закрыть", systemImage: "lock") }
+                }.font(typeface.font(.subheadline)).foregroundStyle(p.accent)
+            }
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    header(inVault ? "Закрытые заметки" : "Заметки")
+                    Text(inVault ? "Только для тебя" : "Всё важное в одном месте").font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button { start() } label: {
+                    Image(systemName: "plus").font(.title2).frame(width: 46, height: 44)
+                        .foregroundStyle(p.buttonText).background(p.button, in: RoundedRectangle(cornerRadius: 13))
+                }.buttonStyle(.plain).accessibilityLabel("Новая заметка")
+            }
+            if inVault {
+                Toggle("Вход через Face ID", isOn: Binding(get: { notes.file.faceID }, set: { value in
+                    do { try notes.setFaceID(value) } catch { self.error = error.localizedDescription }
+                })).disabled(!notes.canUseFaceID && !notes.file.faceID)
+                    .padding(12).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                Text("При смене Face ID потребуется пароль. Не забудь его: восстановить закрытые записи без ключа нельзя.")
+                    .font(typeface.font(.caption)).foregroundStyle(.secondary)
+            }
+            HStack {
+                Image(systemName: "magnifyingglass").foregroundStyle(p.accent)
+                TextField("Поиск по заметкам", text: $search)
+                if !search.isEmpty { Button { search = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Очистить поиск") }
+            }.padding(12).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    categoryButton("Все", nil)
+                    ForEach(categories, id: \.self) { cat in categoryButton(cat, cat) }
+                }
+            }
+            if !inVault {
+                Button {
+                    clearFilter(); inVault = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "lock.fill").font(.title2).foregroundStyle(p.accent)
+                            .frame(width: 43, height: 43).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Закрытые заметки").font(typeface.font(.headline))
+                            Text("Пароль или Face ID").font(typeface.font(.caption)).foregroundStyle(.secondary)
+                        }
+                        Spacer(); Image(systemName: "chevron.right").foregroundStyle(p.accent)
+                    }.padding(13).background(p.shape.opacity(0.75), in: RoundedRectangle(cornerRadius: 14))
+                }.buttonStyle(.plain)
+            }
+            if visibleNotes.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Image(systemName: "note.text").font(.title2).foregroundStyle(p.accent)
+                    Text(search.isEmpty && category == nil ? "Пока нет заметок" : "Ничего не найдено").font(typeface.font(.headline))
+                    Text("Создай столько заметок, сколько нужно. Точную дату можно добавить позже.").font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(16).background(theme.panel, in: RoundedRectangle(cornerRadius: 13))
+            } else {
+                if visibleNotes.contains(where: { $0.pinned }) {
+                    Text("Закреплённые").font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(.secondary)
+                    ForEach(visibleNotes.filter { $0.pinned }) { noteRow($0) }
+                }
+                if visibleNotes.contains(where: { !$0.pinned }) {
+                    Text("Все заметки").font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(.secondary)
+                    ForEach(visibleNotes.filter { !$0.pinned }) { noteRow($0) }
+                }
+            }
+            if !inVault && !store.notebook.notes.isEmpty {
+                NavigationLink { NotebookView().toolbar(.visible, for: .navigationBar).navigationTitle("Сохранённые мысли") } label: {
+                    Label("Ранее сохранённые мысли", systemImage: "book.closed").font(typeface.font(.subheadline))
+                }
+            }
+        }
+    }
+    private var listView: some View {
+        ScrollView { listViewBody().padding(20).frame(maxWidth: .infinity, alignment: .leading) }
+    }
+    private func categoryButton(_ label: String, _ value: String?) -> some View {
+        Button { category = value } label: {
+            Text(label).font(typeface.font(.caption, weight: .medium)).padding(.horizontal, 12).padding(.vertical, 8)
+                .foregroundStyle(category == value ? p.buttonText : p.ink)
+                .background(category == value ? p.button : p.shape.opacity(0.6), in: Capsule())
+        }.buttonStyle(.plain)
+    }
+    private func noteRow(_ note: PersonalNote) -> some View {
+        Button { start(note) } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack {
+                    Text(note.displayTitle).font(typeface.font(.headline)).lineLimit(2)
+                    Spacer()
+                    if note.pinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(p.accent) }
+                    Image(systemName: "chevron.right").font(.caption).foregroundStyle(p.accent)
+                }
+                if !note.text.isEmpty {
+                    Text(note.text).font(typeface.font(.subheadline)).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if !note.checklist.isEmpty {
+                    Text("Список: \(note.checklist.filter { $0.done }.count)/\(note.checklist.count)").font(typeface.font(.caption)).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Text(note.category.isEmpty ? "Личное" : note.category)
+                    Spacer()
+                    if let date = note.date {
+                        Label(date.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar")
+                    } else { Text("Дата не назначена") }
+                    if store.noteReminderDate(note.id) != nil { Image(systemName: "bell") }
+                }.font(typeface.font(.caption)).foregroundStyle(p.accent)
+            }.frame(maxWidth: .infinity, alignment: .leading).padding(13)
+                .background(note.pinned ? (theme.isWarm ? theme.finishedCard : p.shape.opacity(0.65)) : theme.panel,
+                            in: RoundedRectangle(cornerRadius: 13))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    private var draftBinding: Binding<PersonalNote> {
+        Binding(get: { editor ?? PersonalNote() }, set: { editor = $0 })
+    }
+    private var editView: some View {
+        let draft = draftBinding
+        let isExisting = notes.file.normal.contains { $0.id == editor?.id } || notes.privateNotes.contains { $0.id == editor?.id }
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                HStack {
+                    header(isExisting ? "Заметка" : "Новая заметка")
+                    Spacer()
+                    Button("Отмена") { editor = nil; protectDraft = false; editingPrivate = false; if !inVault { notes.lock() } }.foregroundStyle(p.accent)
+                }
+                Text("Название").font(typeface.font(.caption, weight: .medium)).foregroundStyle(.secondary)
+                TextField("Название заметки", text: draft.title)
+                    .padding(14).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                Text("Текст заметки").font(typeface.font(.caption, weight: .medium)).foregroundStyle(.secondary)
+                TextEditor(text: draft.text).frame(minHeight: 125)
+                    .scrollContentBackground(.hidden).padding(9).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(draft.checklist) { $item in
+                        HStack {
+                            Button { item.done.toggle() } label: { Image(systemName: item.done ? "checkmark.circle.fill" : "circle").foregroundStyle(p.accent) }
+                                .accessibilityLabel(item.done ? "Снять отметку" : "Отметить выполненным")
+                            TextField("Пункт списка", text: $item.text)
+                            Button { let id = item.id; draft.wrappedValue.checklist.removeAll { $0.id == id } } label: {
+                                Image(systemName: "minus.circle").foregroundStyle(.secondary)
+                            }.accessibilityLabel("Удалить пункт")
+                        }.buttonStyle(.plain)
+                    }
+                    Button { draft.wrappedValue.checklist.append(NoteCheck()) } label: { Label("Добавить пункт списка", systemImage: "checklist") }.foregroundStyle(p.accent)
+                }.padding(13).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                Text("Организация").font(typeface.font(.caption, weight: .medium)).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 13) {
+                    TextField("Категория", text: draft.category)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(["Здоровье", "Дом", "Работа", "Личное"], id: \.self) { cat in
+                                Button(cat) { draft.wrappedValue.category = cat }
+                                    .font(typeface.font(.caption)).padding(6).background(p.shape.opacity(0.65), in: Capsule())
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                    Divider()
+                    Toggle("Указать дату", isOn: Binding(get: { editor?.date != nil }, set: { isOn in draft.wrappedValue.date = isOn ? Date() : nil }))
+                    if editor?.date != nil {
+                        DatePicker("Дата", selection: Binding(get: { editor?.date ?? Date() }, set: { draft.wrappedValue.date = $0 }), displayedComponents: .date)
+                    }
+                    Divider()
+                    Toggle("Напомнить", isOn: $remind)
+                    if remind {
+                        DatePicker("Когда", selection: $reminderDate)
+                        Text("Уведомление будет называться «Проверить заметку» и не покажет её содержимое.").font(typeface.font(.caption)).foregroundStyle(.secondary)
+                    }
+                }.padding(13).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                VStack(spacing: 12) {
+                    Toggle("Закрепить заметку", isOn: draft.pinned)
+                    Divider()
+                    Toggle("Закрыть паролем", isOn: $protectDraft)
+                }.padding(13).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                Button {
+                    if protectDraft && !notes.unlocked { showGate = true; return }
+                    saveDraft()
+                } label: {
+                    Text("Сохранить заметку").font(typeface.font(.headline))
+                        .frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(p.buttonText)
+                        .background(p.button, in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain).disabled(!(editor?.valid ?? false))
+                if isExisting {
+                    Button("Удалить заметку", role: .destructive) { noteToDelete = editor }.frame(maxWidth: .infinity)
+                }
+            }.padding(20)
+        }.scrollDismissesKeyboard(.interactively)
+    }
+    private func saveDraft() {
+        guard var note = editor else { return }
+        guard !remind || reminderDate > Date() || store.noteReminderDate(note.id) == reminderDate else {
+            error = "Выбери будущее время напоминания."; return
+        }
+        note.category = note.category.trimmingCharacters(in: .whitespacesAndNewlines)
+        if note.category.isEmpty { note.category = "Личное" }
+        do {
+            try notes.save(note, protected: protectDraft)
+            if !store.setNoteReminder(note.id, fire: remind ? reminderDate : nil) {
+                error = "Заметка сохранена, но напоминание не удалось изменить."; return
+            }
+            editor = nil; editingPrivate = false; protectDraft = false
+            if !inVault { notes.lock() }
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+private struct NotesGate: View {
+    @ObservedObject var notes: NotesStore
+    let cancel: () -> Void
+    let success: () -> Void
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("appearance.theme") private var theme: AppearanceTheme = .green
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @State private var password = ""
+    @State private var confirmation = ""
+    @State private var message: String?
+    private var p: Palette { theme.palette }
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 16) {
+                HStack { Button(action: cancel) { Label("Назад", systemImage: "chevron.left") }; Spacer() }.foregroundStyle(p.accent)
+                Image(systemName: "lock.fill").font(.system(size: 42, weight: .light)).foregroundStyle(p.accent)
+                    .frame(width: 104, height: 104).background(p.shape, in: Circle()).padding(.top, 32)
+                Text(notes.configured ? "Закрытые заметки" : "Создать пароль")
+                    .font(theme.isModern && typeface == .standard ? .system(.title, design: .serif) : typeface.font(.title))
+                    .foregroundStyle(p.ink)
+                Text(notes.configured ? "Только для тебя" : "Минимум 8 символов. Сохрани пароль: восстановить его невозможно.")
+                    .font(typeface.font(.subheadline)).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                SecureField(notes.configured ? "Введите пароль" : "Новый пароль", text: $password)
+                    .textContentType(notes.configured ? .password : .newPassword)
+                    .padding(14).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                if !notes.configured {
+                    SecureField("Повтори пароль", text: $confirmation).textContentType(.newPassword)
+                        .padding(14).background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                }
+                Button {
+                    let create = !notes.configured
+                    let value = password
+                    password = ""; confirmation = ""; message = nil
+                    Task {
+                        do { try await notes.preparePassword(value, create: create); success() }
+                        catch { message = error.localizedDescription }
+                    }
+                } label: {
+                    Text(notes.configured ? "Открыть" : "Создать пароль")
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .foregroundStyle(p.buttonText).background(p.button, in: RoundedRectangle(cornerRadius: 12))
+                }.buttonStyle(.plain)
+                    .disabled(notes.busy || password.isEmpty || (!notes.configured && (password.count < 8 || password != confirmation)))
+                if notes.configured && notes.file.faceID {
+                    Button {
+                        password = ""; confirmation = ""; message = nil
+                        Task {
+                            do { try await notes.unlockFaceID(); success() }
+                            catch { message = error.localizedDescription }
+                        }
+                    } label: {
+                        Label("Войти через Face ID", systemImage: "faceid")
+                            .frame(maxWidth: .infinity, minHeight: 46).foregroundStyle(p.accent)
+                            .background(theme.panel, in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).disabled(notes.busy)
+                }
+                if notes.busy { ProgressView() }
+                if let message { Text(message).font(typeface.font(.footnote)).foregroundStyle(.red).multilineTextAlignment(.center) }
+                VStack(spacing: 5) {
+                    Text("Содержимое скрыто").font(typeface.font(.headline)).foregroundStyle(p.accent)
+                    Text("Автоблокировка при выходе").font(typeface.font(.caption)).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity).padding(15).background(p.shape.opacity(0.55), in: RoundedRectangle(cornerRadius: 12))
+            }.padding(24)
+        }
+        .onChange(of: phase) { value in if value == .background { password = ""; confirmation = ""; message = nil } }
+        .onDisappear { password = ""; confirmation = "" }
+    }
+}

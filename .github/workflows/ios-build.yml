@@ -94,11 +94,19 @@ jobs:
           assert ".timeSensitive" not in app
           assert "case green, blue, pink, lilac, yellow, beige, linen, warmMorning" in views
           assert 'navigationItem("Работа", symbol: .work, selected: showWork)' in views
-          assert 'if !showWork && !showSections && !showShopping' in views
-          assert views.count("showWork = false") == 5
+          assert 'if !showNotes && !showWork && !showSections && !showShopping' in views
+          assert views.count("showWork = false") == 6
           planner = views.split("private struct WorkPlannerView: View", 1)[1].split("private struct ReminderCalendarView", 1)[0]
           assert "WorkPlannerView()" in views and 'navigationItem("Мысли"' not in views
           assert "workPlaceholder" not in views and "showNotebook" not in views
+          assert 'navigationItem("Заметки", symbol: .notes, selected: showNotes)' in views
+          assert "if !showNotes && !showWork && !showSections && !showShopping" in views
+          notes = pathlib.Path("Sources/Notes.swift").read_text()
+          assert "AES.GCM.seal" in notes and "CCKeyDerivationPBKDF" in notes
+          assert ".biometryCurrentSet" in notes and "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly" in notes
+          assert "privateNotes = []" in notes and "func lock()" in notes
+          assert "NSFaceIDUsageDescription" in plistlib.loads(pathlib.Path("Sources/Info.plist").read_bytes())
+          assert 'reminder.title = "Проверить заметку"' in app
           assert "WorkPlanner.personal(store.reminders)" in views
           assert 'WorkPlanner.overdue' in planner and 'WorkPlanner.monthEntries' in planner
           assert 'r.workPreference = true' in planner and 'r.automaticRetry = true' in planner
@@ -136,6 +144,10 @@ jobs:
         run: |
           swiftc Sources/Model.swift Tests/main.swift -o "$RUNNER_TEMP/nezabyla-tests"
           TZ=UTC "$RUNNER_TEMP/nezabyla-tests"
+      - name: Verify notes and encrypted vault
+        run: |
+          swiftc Sources/Notes.swift Tests/verify-notes.swift -o "$RUNNER_TEMP/nezabyla-notes-tests"
+          "$RUNNER_TEMP/nezabyla-notes-tests"
       - name: Prepare six approved notification sounds
         run: bash Scripts/prepare-approved-sounds.sh
       - name: Archive exact audio inputs and converted files
@@ -177,8 +189,9 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.25"
-              assert info["CFBundleVersion"] == "55"
+              assert info["CFBundleShortVersionString"] == "0.10.26"
+              assert info["CFBundleVersion"] == "56"
+              assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
               import io, wave, hashlib

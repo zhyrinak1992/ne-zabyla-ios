@@ -198,6 +198,8 @@ struct Reminder: Codable, Identifiable {
     var workPreference: Bool? = nil
     var isWork: Bool { workPreference == true }
     var workNote: String? = nil
+    // Generic reminder linked to a note; its title never contains note content.
+    var noteLinkPreference: Bool? = nil
     // Missing or unknown values use automatic selection; old records decode unchanged.
     var iconPreference: String? = nil
     var chosenIcon: ReminderIcon? {
