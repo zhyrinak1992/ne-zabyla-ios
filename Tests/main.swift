@@ -588,11 +588,14 @@ check(basket.add("  Молоко  ") && basket.add("Яйца — 10 шт."), "Sh
 let milkID = basket.items[0].id
 let eggsID = basket.items[1].id
 check(basket.items[0].name == "Молоко", "Shopping trims name")
+check(basket.pending.map(\.id) == [eggsID, milkID], "54: newly added purchases appear first")
 check(basket.toggle(milkID) && basket.purchased.map(\.id) == [milkID] && basket.pending.map(\.id) == [eggsID], "Purchased moves out of pending")
 let basketData = try! JSONEncoder().encode(basket)
 var loadedBasket = try! JSONDecoder().decode(ShoppingList.self, from: basketData)
 check(loadedBasket == basket, "Shopping persists IDs and purchased state")
-check(loadedBasket.toggle(milkID) && loadedBasket.pending.count == 2, "Undo purchased")
+check(loadedBasket.toggle(milkID) && loadedBasket.pending.map(\.id) == [eggsID, milkID], "54: restored entry keeps its original chronological position")
+var newBasket = loadedBasket
+check(newBasket.add("Чай") && newBasket.pending.map(\.name) == ["Чай", "Яйца — 10 шт.", "Молоко"], "54: newly added purchase appears first after loading old saved data")
 check(loadedBasket.rename(eggsID, to: "Яйца — 20 шт.") && !loadedBasket.rename(eggsID, to: " "), "Edit preserves identity and rejects blanks")
 check(loadedBasket.toggle(milkID), "Purchase again")
 loadedBasket.clearPurchased()
@@ -738,8 +741,8 @@ same50.interval = 1
 check(same50.moveOccurrence(original50, to: dt(28,15), now: dt(27,8), calendar: c) && same50.displayDate(original50, calendar: c) == dt(28,15), "50: same-day manual move visible")
 var trash50 = ShoppingList()
 check(trash50.add("Хлеб") && trash50.add("Молоко"), "50: shopping setup")
-let bread50 = trash50.pending[0].id
-let milk50 = trash50.pending[1].id
+let bread50 = trash50.items[0].id
+let milk50 = trash50.items[1].id
 check(trash50.toggle(bread50) && trash50.pending.map(\.id) == [milk50] && trash50.purchased.map(\.id) == [bread50], "50: check immediately moves to trash")
 check(trash50.toggle(bread50) && trash50.pending.count == 2, "50: restore preserves identity")
 check(trash50.toggle(bread50), "50: move back to trash")

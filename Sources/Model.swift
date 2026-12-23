@@ -638,7 +638,9 @@ struct ShoppingItem: Codable, Identifiable, Equatable {
 struct ShoppingList: Codable, Equatable {
     static let preferenceKey = "shopping.v1"
     private(set) var items: [ShoppingItem] = []
-    var pending: [ShoppingItem] { items.filter { !$0.purchased } }
+    // Items are persisted in insertion order. Present the newest active entries first,
+    // including existing lists, without changing their stored IDs or order.
+    var pending: [ShoppingItem] { items.reversed().filter { !$0.purchased } }
     var purchased: [ShoppingItem] { items.filter { $0.purchased } }
     @discardableResult
     mutating func add(_ text: String) -> Bool {

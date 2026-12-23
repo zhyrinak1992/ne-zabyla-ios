@@ -1681,43 +1681,43 @@ private struct ShoppingListView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Список покупок").font(typeface.font(.title3, weight: .regular))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Список покупок").font(typeface.font(.headline, weight: .regular))
                             .foregroundStyle(palette.ink).accessibilityAddTraits(.isHeader)
                         Text("Осталось купить: \(store.shopping.pending.count)")
-                            .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
+                            .font(typeface.font(.caption)).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Image(systemName: "basket").font(.system(size: 28, weight: .light)).foregroundStyle(palette.accent)
+                    Image(systemName: "basket").font(.system(size: 22, weight: .light)).foregroundStyle(palette.accent)
                 }
                 if !store.shoppingAvailable {
                     Text("Не удалось прочитать список. Сохранённые данные не будут перезаписаны.")
                         .font(typeface.font(.subheadline)).foregroundStyle(.red)
                 } else {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 6) {
                         TextField("Что нужно купить?", text: $name)
-                            .font(typeface.font(.body)).focused($inputFocused)
+                            .font(typeface.font(.subheadline)).focused($inputFocused)
                             .submitLabel(.done).onSubmit { add() }
-                            .padding(.leading, 12).frame(minHeight: 48)
+                            .padding(.leading, 10).frame(minHeight: 44)
                             .accessibilityLabel("Название покупки")
                         Button { add() } label: {
-                            Image(systemName: "plus").font(.system(size: 19, weight: .medium))
+                            Image(systemName: "plus").font(.system(size: 16, weight: .medium))
                                 .frame(width: 44, height: 44)
                                 .foregroundStyle(palette.buttonText)
                                 .background(palette.button, in: RoundedRectangle(cornerRadius: 11))
                         }.buttonStyle(.plain)
                             .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             .accessibilityLabel("Добавить покупку")
-                    }.padding(5).background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 15))
+                    }.padding(3).background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 12))
                     if store.shopping.items.isEmpty {
                         Text("Список пока пуст. Добавь первую покупку.")
                             .font(typeface.font(.subheadline)).foregroundStyle(.secondary)
                             .padding(.vertical, 12)
                     } else {
                         if !store.shopping.pending.isEmpty {
-                            Text("Нужно купить").font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(palette.ink)
+                            Text("Нужно купить").font(typeface.font(.caption, weight: .medium)).foregroundStyle(palette.ink).padding(.top, 4)
                             ForEach(store.shopping.pending) { item in purchaseRow(item) }
                         }
 
@@ -1737,10 +1737,10 @@ private struct ShoppingListView: View {
                         Label("Корзина · \(store.shopping.purchased.count)", systemImage: "trash")
                             .font(typeface.font(.subheadline, weight: .medium)).foregroundStyle(palette.ink)
                             .frame(minHeight: 44)
-                    }.padding(.horizontal, 12).background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 15))
+                    }.padding(.horizontal, 12).background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 12))
 
                 }
-            }.padding(.horizontal, 22).padding(.vertical, 16)
+            }.padding(.horizontal, 16).padding(.vertical, 10)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }.scrollDismissesKeyboard(.interactively)
             .tint(palette.accent)
@@ -1770,7 +1770,7 @@ private struct ShoppingListView: View {
 
     private func trashRow(_ item: ShoppingItem) -> some View {
         HStack(spacing: 4) {
-            Text(item.name).font(typeface.font(.body)).strikethrough()
+            Text(item.name).font(typeface.font(.subheadline)).strikethrough()
                 .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
             Button {
                 withAnimation { if !store.togglePurchase(item.id) { failed = true } }
@@ -1794,15 +1794,15 @@ private struct ShoppingListView: View {
                     if !store.togglePurchase(item.id) { failed = true }
                 }
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: 8) {
                     Image(systemName: item.purchased ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 23, weight: .regular)).foregroundStyle(palette.accent)
-                    Text(item.name).font(typeface.font(.body))
+                        .font(.system(size: 20, weight: .regular)).foregroundStyle(palette.accent)
+                    Text(item.name).font(typeface.font(.subheadline))
                         .foregroundStyle(item.purchased ? Color.secondary : palette.ink)
                         .strikethrough(item.purchased)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }.padding(.leading, 13).padding(.vertical, 13)
-                    .frame(minHeight: 48).contentShape(Rectangle())
+                }.padding(.leading, 10).padding(.vertical, 4)
+                    .frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
                 .accessibilityLabel(item.name)
                 .accessibilityHint(item.purchased ? "Вернуть в список покупок" : "Отметить купленным")
@@ -1813,7 +1813,7 @@ private struct ShoppingListView: View {
                 Image(systemName: "ellipsis").foregroundStyle(palette.accent)
                     .frame(width: 44, height: 44)
             }.accessibilityLabel("Действия: " + item.name)
-        }.background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 15))
+        }.background(.white.opacity(0.91), in: RoundedRectangle(cornerRadius: 12))
     }
 }
 private struct NotebookView: View {
