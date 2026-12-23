@@ -503,9 +503,10 @@ struct Reminder: Codable, Identifiable {
             } else { notes[newKey] = oldNote }
             dateNotes = notes
         }
+        let occurrenceKey = key(due)
         start = target
-        snoozed.removeValue(forKey: key(due))
-        occurrenceMoves?.removeValue(forKey: key(due))
+        snoozed.removeValue(forKey: occurrenceKey)
+        occurrenceMoves?.removeValue(forKey: occurrenceKey)
         return true
     }
     func canCompleteWork(_ due: Date, now: Date, calendar c: Calendar = .current) -> Bool {
