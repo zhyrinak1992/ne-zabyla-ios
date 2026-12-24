@@ -148,6 +148,81 @@ import EventKit
             center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
         }
     }
+    @Published private(set) var workHourlySummary = UserDefaults.standard.object(forKey: "notifications.workHourlySummary") as? Bool ?? true
+    func setWorkHourlySummary(_ enabled: Bool) {
+        guard enabled != workHourlySummary else { return }
+        workHourlySummary = enabled
+        UserDefaults.standard.set(enabled, forKey: "notifications.workHourlySummary")
+        dirty = true
+        if !enabled { cancelWorkSummary() }
+        Task { await authorizeAndPlan() }
+    }
+    private func cancelWorkSummary() {
+        center.removePendingNotificationRequests(withIdentifiers: [WorkSummaryMode.requestID])
+        center.removeDeliveredNotifications(withIdentifiers: [WorkSummaryMode.requestID])
+    }
+    func workSummaryIsActionable() -> Bool {
+        workHourlySummary && remindersReadable && WorkSummaryMode.hasOpen(reminders, now: Date())
+    }
+    // Clear an obsolete Work repeat synchronously before any authorization/planning await.
+    private func invalidateWorkSummaryIfIdle() {
+        dirty = true
+        if !workSummaryIsActionable() { cancelWorkSummary() }
+    }
+    private func reconcileWorkSummary(_ existing: [UNNotificationRequest]) async {
+        let now = Date(), id = WorkSummaryMode.requestID
+        let enabled = workHourlySummary && remindersReadable
+        let mode = WorkSummaryMode.resolve(reminders, enabled: enabled, now: now)
+        if !enabled || !WorkSummaryMode.hasOpen(reminders, now: now) {
+            center.removeDeliveredNotifications(withIdentifiers: [id])
+        }
+        if mode == .off {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            return
+        }
+        if let old = existing.first(where: { $0.identifier == id }),
+           old.content.title == "Не забыла?", old.content.body == WorkSummaryMode.body,
+           old.content.sound == nil, old.content.categoryIdentifier.isEmpty,
+           old.content.threadIdentifier == WorkSummaryMode.threadID,
+           old.content.interruptionLevel == .active,
+           let trigger = old.trigger as? UNTimeIntervalNotificationTrigger {
+            switch mode {
+            case .repeating:
+                if trigger.repeats, trigger.timeInterval == WorkSummaryMode.interval { return }
+            case .waiting(let fire):
+                if !trigger.repeats, let oldFire = trigger.nextTriggerDate(), oldFire > now {
+                    if abs(oldFire.timeIntervalSince(fire)) < 2 { return }
+                    // If only paused schedules remain open, do not reset an
+                    // already reserved eligible follow-up at every foreground refresh.
+                    if oldFire <= fire, WorkSummaryMode.hasOpen(reminders, now: now),
+                       WorkSummaryMode.hasOpen(reminders, now: oldFire) { return }
+                }
+            case .off: break
+            }
+        }
+        let content = UNMutableNotificationContent()
+        content.title = "Не забыла?"
+        content.body = WorkSummaryMode.body
+        content.sound = nil
+        content.interruptionLevel = .active
+        content.threadIdentifier = WorkSummaryMode.threadID
+        // No per-task identity, action category, names, notes or sound.
+        let trigger: UNTimeIntervalNotificationTrigger
+        switch mode {
+        case .repeating:
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: WorkSummaryMode.interval, repeats: true)
+        case .waiting(let fire):
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, fire.timeIntervalSinceNow), repeats: false)
+        case .off: return
+        }
+        do {
+            try await center.add(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
+        } catch {
+            center.removePendingNotificationRequests(withIdentifiers: [id])
+            warning = "Не удалось настроить сводку рабочих задач: " + error.localizedDescription
+        }
+        if dirty || !workHourlySummary { cancelWorkSummary() }
+    }
     func selectTone(_ choice: NoticeTone) {
         choice.persist()
         tone = choice
@@ -296,6 +371,7 @@ import EventKit
             reminders[i] = updated
         } else { reminders.append(r) }
         save()
+        invalidateWorkSummaryIfIdle()
         Task { await authorizeAndPlan() }
     }
     func noteReminderDate(_ id: UUID) -> Date? {
@@ -331,7 +407,8 @@ import EventKit
         // Persist the live record, not a stale editor snapshot.
         UserDefaults.standard.set(encoded, forKey: file)
         reminders = next
-        // The work planner has no notifications; reconciliation retains personal alerts.
+        // Reconcile the aggregate without touching the individual personal alerts.
+        invalidateWorkSummaryIfIdle()
         Task { await replan() }
         return true
     }
@@ -351,7 +428,7 @@ import EventKit
         guard updated.moveOccurrence(due, to: target, now: Date()) else { return false }
         reminders[i] = updated
         save()
-        dirty = true
+        invalidateWorkSummaryIfIdle()
         let now = Date()
         let prefix = draft.id.uuidString + "|" + updated.key(due) + "|"
         Task {
@@ -364,7 +441,7 @@ import EventKit
     func remove(_ id: UUID) {
         reminders.removeAll { $0.id == id }
         save()
-        dirty = true
+        invalidateWorkSummaryIfIdle()
         Task { await clearNotifications(prefix: id.uuidString + "|"); await replan() }
     }
     func archiveReminder(_ id: UUID) {
@@ -375,7 +452,7 @@ import EventKit
         }
         reminders[i].archive()
         save()
-        dirty = true
+        invalidateWorkSummaryIfIdle()
         Task { await clearNotifications(prefix: id.uuidString + "|"); await replan() }
     }
     func skipReminderOccurrence(_ id: UUID, due: Date) {
@@ -383,7 +460,7 @@ import EventKit
               reminders[i].skipOccurrence(due) else { return }
         let prefix = id.uuidString + "|" + reminders[i].key(due) + "|"
         save()
-        dirty = true
+        invalidateWorkSummaryIfIdle()
         Task { await clearNotifications(prefix: prefix); await replan() }
     }
     private func clearNotifications(prefix: String) async {
@@ -392,7 +469,7 @@ import EventKit
         let delivered = await center.deliveredNotifications()
         center.removeDeliveredNotifications(withIdentifiers: delivered.map { $0.request.identifier }.filter { $0.hasPrefix(prefix) })
     }
-    func setEnabled(_ id: UUID, _ enabled: Bool) { if let i = reminders.firstIndex(where: { $0.id == id }) { reminders[i].enabled = enabled; save(); Task { await authorizeAndPlan() } } }
+    func setEnabled(_ id: UUID, _ enabled: Bool) { if let i = reminders.firstIndex(where: { $0.id == id }) { reminders[i].enabled = enabled; save(); invalidateWorkSummaryIfIdle(); Task { await authorizeAndPlan() } } }
     func hideHistory(_ id: UUID, key: String) {
         guard let i = reminders.firstIndex(where: { $0.id == id }), reminders[i].hideCompletion(key) else { return }
         if reminders[i].archived && reminders[i].visibleCompletions.isEmpty { reminders.remove(at: i) }
@@ -416,7 +493,7 @@ import EventKit
         guard let i = reminders.firstIndex(where: { $0.id == id }),
               reminders[i].restoreCompletion(key, now: Date()) else { return }
         save()
-        dirty = true
+        invalidateWorkSummaryIfIdle()
         await replan()
     }
     func authorizeAndPlan() async {
@@ -451,7 +528,7 @@ import EventKit
         }
         save()
         // Invalidate any in-flight reconciliation before the next suspension.
-        dirty = true
+        invalidateWorkSummaryIfIdle()
         await replan()
         let prefix = "\(id.uuidString)|\(key)|"
         let delivered = await center.deliveredNotifications()
@@ -492,7 +569,7 @@ import EventKit
             if phraseRotation != previousRotation { phraseRotation.persist() }
             let wanted = Set(plan.map(\.id))
             let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.identifier, $0) })
-            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && $0 != hourlyRefreshID && !wanted.contains($0) })
+            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && $0 != hourlyRefreshID && $0 != WorkSummaryMode.requestID && !wanted.contains($0) })
             // Keep unchanged pending requests; do not reset their countdown.
             for n in plan {
                 if dirty { break }
@@ -526,9 +603,14 @@ import EventKit
             if dirty { continue }
             await reconcileHourlyRefresh(existing, plan: plan)
             if dirty { continue }
+            // Re-read after the personal refresh await; a mutation can have removed the Work ID.
+            let workExisting = await center.pendingNotificationRequests()
+            if dirty { continue }
+            await reconcileWorkSummary(workExisting)
+            if dirty { continue }
             let pending = await center.pendingNotificationRequests()
             if dirty { continue }
-            let reminderRequests = pending.filter { $0.identifier != testID && $0.identifier != hourlyRefreshID }
+            let reminderRequests = pending.filter { $0.identifier != testID && $0.identifier != hourlyRefreshID && $0.identifier != WorkSummaryMode.requestID }
             scheduledCount = reminderRequests.count
             lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
             let delivered = await center.deliveredNotifications()
@@ -572,6 +654,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        if notification.request.identifier == WorkSummaryMode.requestID {
+            guard await ReminderStore.shared.workSummaryIsActionable() else {
+                center.removeDeliveredNotifications(withIdentifiers: [WorkSummaryMode.requestID])
+                await ReminderStore.shared.replan()
+                return []
+            }
+            return [.banner, .list]
+        }
         if notification.request.content.title == "Не забыла? · Работа" {
             center.removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
             return []
@@ -580,6 +670,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.notification.request.identifier == WorkSummaryMode.requestID {
+            await ReminderStore.shared.replan()
+            return
+        }
         guard response.notification.request.content.title != "Не забыла? · Работа" else { return }
         let deferChoice = DeferChoice(rawValue: response.actionIdentifier)
         let snoozeChoice = SnoozeChoice(rawValue: response.actionIdentifier)

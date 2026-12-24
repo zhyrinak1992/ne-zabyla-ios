@@ -197,7 +197,7 @@ struct Reminder: Codable, Identifiable {
     // Missing on all earlier builds: their reminders remain personal.
     var workPreference: Bool? = nil
     var isWork: Bool { workPreference == true }
-    // Work is a planner only; previously scheduled work alerts are no longer eligible.
+    // Work never creates individual alerts. Its optional hourly summary is separate.
     var sendsNotifications: Bool { !isWork }
     var workNote: String? = nil
     // Generic reminder linked to a note; its title never contains note content.
@@ -340,7 +340,7 @@ struct Reminder: Codable, Identifiable {
         completedDisplayDates?.removeValue(forKey: k)
         // Explicit restoration asks for a fresh alert even if automatic retries are disabled.
         if isWork {
-            // Work is not an alert: undo restores its original occurrence without a snooze.
+            // Work has no individual alert: undo restores its original occurrence without a snooze.
             snoozed.removeValue(forKey: k)
         } else {
             snoozed[k] = now.addingTimeInterval(5)
@@ -748,6 +748,65 @@ enum StackRefreshMode: Equatable {
         return .off
     }
 }
+// One generic Work summary, independent from personal alerts and task titles.
+enum WorkSummaryMode: Equatable {
+    static let requestID = "nezabyla.work-hourly-summary"
+    static let threadID = "nezabyla.work-summary"
+    static let body = "Есть невыполненные рабочие задачи"
+    static let interval: TimeInterval = 3600
+    case off
+    case repeating
+    case waiting(Date)
+
+    private static func actionable(_ r: Reminder, at now: Date, calendar c: Calendar) -> Bool {
+        guard r.isWork, !r.medication, r.enabled, !r.archived else { return false }
+        let today = c.startOfDay(for: now)
+        guard !r.isSuspended(on: now, calendar: c),
+              let tomorrow = c.date(byAdding: .day, value: 1, to: today) else { return false }
+        let dates = r.occurrenceCandidates(from: c.startOfDay(for: r.start), through: tomorrow.addingTimeInterval(-1), calendar: c)
+        return dates.contains { due in
+            guard r.completed[r.key(due)] == nil, !r.isSkipped(due, calendar: c) else { return false }
+            let display = r.displayDate(due, calendar: c)
+            let anchor = max(display, r.snoozed[r.key(due)] ?? display)
+            return anchor < tomorrow
+        }
+    }
+
+    static func hasOpen(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> Bool {
+        reminders.contains { actionable($0, at: now, calendar: c) }
+    }
+
+    static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, calendar c: Calendar = .current) -> Self {
+        guard enabled else { return .off }
+        let work = reminders.filter { $0.isWork && !$0.medication && $0.enabled && !$0.archived }
+        let today = LocalDay.key(now, calendar: c)
+        // A pending occurrence stays open until a user action, unless an encoded
+        // future pause can hide it. Do not start an unbounded repeat in that case.
+        if work.contains(where: {
+            actionable($0, at: now, calendar: c) &&
+                ($0.rule == .once || (!$0.skipHolidays && !($0.pausedPeriods ?? []).contains { $0.last >= today }))
+        }) { return .repeating }
+
+        // If no stable open occurrence exists, reserve just one aggregate alert.
+        // Work is date-based: on the due day the task already qualifies, even before its selected hour.
+        // iOS doesn't start the repeating cycle on local delivery while suspended.
+        var next: Date?
+        for r in work {
+            let from = c.startOfDay(for: r.start)
+            let horizon = c.date(byAdding: .day, value: 366, to: max(now, r.start)) ?? max(now, r.start)
+            let occurrences = r.rule == .once ? [r.start] : r.occurrenceCandidates(from: from, through: horizon, calendar: c)
+            for due in occurrences where r.completed[r.key(due)] == nil && !r.isSkipped(due, calendar: c) {
+                let display = r.displayDate(due, calendar: c)
+                let anchor = max(display, r.snoozed[r.key(due)] ?? display)
+                let first = (c.startOfDay(for: anchor) <= c.startOfDay(for: now) ? now : anchor).addingTimeInterval(interval)
+                guard let fire = r.allowedSnooze(first, calendar: c) else { continue }
+                if next.map({ fire < $0 }) ?? true { next = fire }
+            }
+        }
+        return next.map(Self.waiting) ?? .off
+    }
+}
+
 // Only delivered retries of the same occurrence are duplicates.
 struct DeliveredNoticeStamp {
     let identifier: String
@@ -1047,7 +1106,7 @@ enum CompletedHistoryCleanup {
 }
 
 // Work and personal tasks share persistent occurrence identities, completion
-// and history. Only personal reminders enter the local notification queue.
+// and history. Only personal reminders enter the individual notification queue.
 enum WorkPlanner {
     static func personal(_ reminders: [Reminder]) -> [Reminder] { reminders.filter { !$0.isWork } }
     static func work(_ reminders: [Reminder]) -> [Reminder] { reminders.filter { $0.isWork } }

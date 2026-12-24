@@ -144,7 +144,15 @@ jobs:
           assert "identifier: hourlyRefreshID" in refresh
           assert "categoryIdentifier =" not in refresh
           assert "content.userInfo =" not in refresh
-          assert "$0 != testID && $0 != hourlyRefreshID && !wanted.contains($0)" in app
+          assert "$0 != testID && $0 != hourlyRefreshID && $0 != WorkSummaryMode.requestID && !wanted.contains($0)" in app
+          work = app.split("private func reconcileWorkSummary(",1)[1].split("func selectTone(",1)[0]
+          model = pathlib.Path("Sources/Model.swift").read_text()
+          assert 'static let body = "Есть невыполненные рабочие задачи"' in model
+          assert 'static let interval: TimeInterval = 3600' in model
+          assert "content.sound = nil" in work and "repeats: true" in work
+          assert "content.userInfo =" not in work and "content.categoryIdentifier =" not in work
+          assert "await reconcileWorkSummary(workExisting)" in app
+          assert 'Toggle("Рабочие задачи · раз в час"' in views
           assert "await reconcileHourlyRefresh(existing, plan: plan)" in app
           assert "StackRefreshMode.resolve(reminders" in refresh
           assert "if mode == .off" in refresh
@@ -209,8 +217,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.29"
-              assert info["CFBundleVersion"] == "59"
+              assert info["CFBundleShortVersionString"] == "0.10.30"
+              assert info["CFBundleVersion"] == "60"
               assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
