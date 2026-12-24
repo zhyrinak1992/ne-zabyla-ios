@@ -99,7 +99,7 @@ private enum AppearanceTheme: String, CaseIterable, Identifiable {
     var warmCard: Color { Color(red: 241/255, green: 226/255, blue: 208/255) }
     var finishedCard: Color { Color(red: 233/255, green: 237/255, blue: 225/255) }
     var suffix: String { rawValue.prefix(1).uppercased() + String(rawValue.dropFirst()) }
-    var iconName: String? { self == .green ? nil : "AppIcon" + suffix }
+    var iconName: String? { "AppIcon" + suffix }
     var previewName: String { "IconPreview" + suffix }
     var markName: String { self == .green ? "LaunchMark" : "LaunchMark" + suffix }
 }
@@ -199,8 +199,17 @@ private struct AppearanceSettings: View {
                 }.padding(14).background(palette.paper, in: RoundedRectangle(cornerRadius: 16))
             }
             Section {
+                Button { changeIcon(nil) } label: {
+                    HStack(spacing: 14) {
+                        Image("IconPreviewGlow").resizable().scaledToFit().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
+                        Text("Сияние").foregroundStyle(palette.ink)
+                        Spacer()
+                        if activeIcon == nil { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                    }
+                }.disabled(busy || !UIApplication.shared.supportsAlternateIcons)
+                    .accessibilityAddTraits(activeIcon == nil ? .isSelected : [])
                 ForEach(AppearanceTheme.allCases) { choice in
-                    Button { changeIcon(choice) } label: {
+                    Button { changeIcon(choice.iconName) } label: {
                         HStack(spacing: 14) {
                             Image(choice.previewName).resizable().scaledToFit().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
                             Text(choice.name).foregroundStyle(palette.ink)
@@ -229,10 +238,10 @@ private struct AppearanceSettings: View {
         } message: { Text(errorText ?? "") }
     }
 
-    private func changeIcon(_ choice: AppearanceTheme) {
-        guard UIApplication.shared.supportsAlternateIcons, !busy, activeIcon != choice.iconName else { return }
+    private func changeIcon(_ iconName: String?) {
+        guard UIApplication.shared.supportsAlternateIcons, !busy, activeIcon != iconName else { return }
         busy = true
-        UIApplication.shared.setAlternateIconName(choice.iconName) { error in
+        UIApplication.shared.setAlternateIconName(iconName) { error in
             Task { @MainActor in
                 busy = false
                 activeIcon = UIApplication.shared.alternateIconName
@@ -2087,6 +2096,9 @@ struct ReminderEditor: View {
                     Section {
                         TextField(reminder.isWork ? "Название задачи" : "О чём напомнить?", text: $reminder.title, axis: .vertical)
                             .lineLimit(1...4).font(typeface.font(.headline))
+                        if reminder.isWork && reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Укажи название, чтобы сохранить задачу.").font(typeface.font(.caption)).foregroundStyle(.secondary)
+                        }
                         if !reminder.isWork {
                             Picker("Тип", selection: $reminder.medication) {
                                 Text("Обычное").tag(false); Text("Приём лекарства").tag(true)
@@ -2121,6 +2133,9 @@ struct ReminderEditor: View {
                 if reminder.isWork {
                     Section("Рабочая задача") {
                         TextField("Название задачи", text: $reminder.title, axis: .vertical).lineLimit(2...5)
+                        if reminder.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Text("Укажи название, чтобы сохранить задачу.").font(typeface.font(.caption)).foregroundStyle(.secondary)
+                        }
                         if !singleOccurrence {
                             Picker("Тип", selection: Binding(get: { reminder.rule != .once }, set: { regular in
                                 reminder.rule = regular ? .daily : .once
