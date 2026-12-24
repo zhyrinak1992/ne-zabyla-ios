@@ -46,7 +46,7 @@ private struct ReminderIconTile: View {
     var size: CGFloat = 38
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     var body: some View {
         Image(systemName: icon.symbol)
             .font(.system(size: size * 0.46, weight: .regular))
@@ -58,7 +58,8 @@ private struct ReminderIconTile: View {
 }
 private enum AppearanceTheme: String, CaseIterable, Identifiable {
     case green, blue, pink, lilac, yellow, beige, linen, warmMorning, rhythm
-    static var allCases: [AppearanceTheme] { [.green, .blue, .pink, .lilac, .yellow, .beige, .linen, .warmMorning] }
+    static var allCases: [AppearanceTheme] { [.linen, .warmMorning] }
+    var nonFloral: AppearanceTheme { isWarm ? .warmMorning : .linen }
     var id: String { rawValue }
     var name: String {
         switch self {
@@ -147,7 +148,8 @@ private struct AppearanceSettings: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    @AppStorage("appearance.glow") private var glowEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @State private var activeIcon: String? = nil
     @State private var busy = false
     @State private var errorText: String? = nil
@@ -156,19 +158,21 @@ private struct AppearanceSettings: View {
     var body: some View {
         Form {
             Section("Интерфейс") {
+                Toggle("Фон и заставка «Сияние»", isOn: $glowEnabled)
+                Text(glowEnabled ? "Розово-бежевое сияние на всех страницах." : "Однотонный фон выбранного оформления.").font(typeface.font(.caption)).foregroundStyle(.secondary)
                 Toggle("Уютный ритм", isOn: $rhythmEnabled)
                 Text(rhythmEnabled ? "Новый компактный интерфейс. Выключи, чтобы вернуться к привычному оформлению." : "Привычный интерфейс и выбранная тема сохранены.").font(typeface.font(.caption)).foregroundStyle(.secondary)
             }
             Section("Темы привычного интерфейса") {
                 ForEach(AppearanceTheme.allCases) { choice in
-                    Button { classicTheme = choice; rhythmEnabled = false } label: {
+                    Button { classicTheme = choice; rhythmEnabled = false; glowEnabled = false } label: {
                         HStack(spacing: 14) {
                             Circle().fill(choice.palette.shape).overlay(Circle().strokeBorder(choice.palette.button, lineWidth: 2)).frame(width: 34, height: 34)
                             Text(choice.name).foregroundStyle(palette.ink)
                             Spacer()
-                            if classicTheme == choice && !rhythmEnabled { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                            if classicTheme.nonFloral == choice && !rhythmEnabled { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
                         }
-                    }.accessibilityAddTraits(classicTheme == choice && !rhythmEnabled ? .isSelected : [])
+                    }.accessibilityAddTraits(classicTheme.nonFloral == choice && !rhythmEnabled ? .isSelected : [])
                 }
             }
             Section("Шрифт") {
@@ -251,197 +255,76 @@ private struct AppearanceSettings: View {
     }
 }
 
-// A small, original eucalyptus illustration, drawn in normalized local
-// coordinates so it stays sharp and keeps its proportions on every iPhone.
-private struct EucalyptusSprig: View {
-    let tint: Color
-    private struct Leaf {
-        let base: CGPoint
-        let tip: CGPoint
-        let breadth: CGFloat
-        let opacity: Double
-
-        init(_ bx: CGFloat, _ by: CGFloat, _ tx: CGFloat, _ ty: CGFloat, _ breadth: CGFloat, _ opacity: Double) {
-            self.base = CGPoint(x: bx, y: by)
-            self.tip = CGPoint(x: tx, y: ty)
-            self.breadth = breadth
-            self.opacity = opacity
-        }
-    }
-
-    private let leaves: [Leaf] = [
-        Leaf(48, 219, 9, 176, 15, 0.30),
-        Leaf(54, 203, 112, 167, 19, 0.34),
-        Leaf(65, 173, 16, 136, 18, 0.35),
-        Leaf(73, 151, 133, 111, 20, 0.31),
-        Leaf(77, 120, 35, 83, 16, 0.35),
-        Leaf(74, 92, 119, 49, 17, 0.31),
-        Leaf(66, 66, 24, 39, 13, 0.32),
-        Leaf(57, 34, 52, 4, 9, 0.34)
-    ]
-
+// A single warm gradient shared by every page and form. No floral art.
+private struct GlowBackdrop: View {
     var body: some View {
-        Canvas { context, size in
-            let scale = min(size.width / 148, size.height / 252)
-            guard scale > 0 else { return }
-            let xOffset = (size.width - 148 * scale) / 2
-            let yOffset = (size.height - 252 * scale) / 2
-            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                CGPoint(x: xOffset + x * scale, y: yOffset + y * scale)
-            }
-            var stem = Path()
-            stem.move(to: point(35, 250))
-            stem.addCurve(to: point(77, 120), control1: point(53, 206), control2: point(79, 156))
-            stem.addCurve(to: point(54, 14), control1: point(77, 81), control2: point(61, 43))
-            context.stroke(stem, with: .color(tint.opacity(0.52)),
-                           style: StrokeStyle(lineWidth: 1.5 * scale, lineCap: .round))
-
-            for leaf in leaves {
-                let dx = leaf.tip.x - leaf.base.x
-                let dy = leaf.tip.y - leaf.base.y
-                let length = sqrt(dx * dx + dy * dy)
-                guard length > 0 else { continue }
-                let nx = -dy / length
-                let ny = dx / length
-                func leafPoint(_ along: CGFloat, _ across: CGFloat) -> CGPoint {
-                    point(leaf.base.x + dx * along + nx * across,
-                          leaf.base.y + dy * along + ny * across)
-                }
-                let b = leaf.breadth
-                var blade = Path()
-                blade.move(to: leafPoint(0, 0))
-                blade.addCurve(to: leafPoint(1, 0),
-                               control1: leafPoint(0.14, b * 1.28),
-                               control2: leafPoint(0.91, b * 1.10))
-                blade.addCurve(to: leafPoint(0, 0),
-                               control1: leafPoint(1.03, -b * 1.10),
-                               control2: leafPoint(0.19, -b * 1.14))
-                blade.closeSubpath()
-                context.fill(blade, with: .color(tint.opacity(leaf.opacity)))
-                context.stroke(blade, with: .color(tint.opacity(0.16)),
-                               style: StrokeStyle(lineWidth: 0.65 * scale, lineJoin: .round))
-                var vein = Path()
-                vein.move(to: leafPoint(0, 0))
-                vein.addQuadCurve(to: leafPoint(0.83, 0), control: leafPoint(0.43, b * 0.12))
-                context.stroke(vein, with: .color(tint.opacity(0.26)),
-                               style: StrokeStyle(lineWidth: 0.65 * scale, lineCap: .round))
-            }
+        ZStack {
+            LinearGradient(colors: [
+                Color(red: 0.88, green: 0.76, blue: 0.77),
+                Color(red: 0.99, green: 0.93, blue: 0.89),
+                Color(red: 0.99, green: 0.85, blue: 0.76)
+            ], startPoint: .topLeading, endPoint: .bottomTrailing)
+            RadialGradient(colors: [.white.opacity(0.56), .white.opacity(0)],
+                           center: .center, startRadius: 30, endRadius: 420)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
 }
 
-// Corners only: keep the calendar, cards and navigation in their original
-// positions, and follow the selected appearance palette without new settings.
-private struct BotanicalBackdrop: View {
-    let palette: Palette
-
-    var body: some View {
-        GeometryReader { geo in
-            let topWidth = min(116.0, geo.size.width * 0.31)
-            let bottomWidth = min(150.0, geo.size.width * 0.40)
-            ZStack {
-                palette.paper
-                LinearGradient(colors: [palette.paper.opacity(0), palette.shape.opacity(0.24)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-                EucalyptusSprig(tint: palette.accent)
-                    .frame(width: topWidth, height: topWidth * 252 / 148)
-                    .rotationEffect(.degrees(174))
-                    .opacity(0.66)
-                    .offset(x: 12, y: -8)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                EucalyptusSprig(tint: palette.accent)
-                    .frame(width: bottomWidth, height: bottomWidth * 252 / 148)
-                    .rotationEffect(.degrees(-13))
-                    .offset(x: -13, y: 24)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-            }
-            .clipped()
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
-// A fixed backdrop, independent of scrolling and excluded from accessibility.
+// One background for the entire app; forms opt out of system list backgrounds.
 private struct BrandBackground: View {
-    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .linen
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    @AppStorage("appearance.glow") private var glowEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     var body: some View {
         Group {
-            if theme.isRhythm {
+            if glowEnabled { GlowBackdrop() }
+            else if theme.isRhythm {
                 LinearGradient(colors: [Color(red: 1, green: 0.90, blue: 0.84), theme.palette.paper, theme.palette.paper], startPoint: .top, endPoint: .bottom)
-            } else if theme.isWarm {
-                theme.palette.paper.overlay(alignment: .bottomTrailing) {
-                    EucalyptusSprig(tint: theme.sage).frame(width: 65, height: 110)
-                        .opacity(0.45).offset(x: 8, y: 6).allowsHitTesting(false)
-                }
-            } else if theme.isLinen { theme.palette.paper }
-            else { BotanicalBackdrop(palette: theme.palette) }
+            } else { theme.palette.paper }
         }.ignoresSafeArea(.container)
     }
 }
 // Continue the system launch artwork without blocking notification handling.
 struct BrandedSplashView: View {
-    private let theme = AppearanceTheme(rawValue: UserDefaults.standard.string(forKey: "appearance.theme") ?? "") ?? .green
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .linen
+    @AppStorage("appearance.glow") private var glowEnabled = true
+    private var theme: AppearanceTheme { classicTheme.nonFloral }
     private var palette: Palette { theme.palette }
-    private var paper: Color { palette.paper }
-    private var ink: Color { palette.ink }
-    private var accent: Color { palette.accent }
 
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                if theme.isModern { palette.paper } else { BotanicalBackdrop(palette: palette) }
-                if theme.isWarm {
-                    VStack(spacing: 24) {
-                        VStack(spacing: 18) {
-                            Image(theme.markName).resizable().scaledToFit().frame(width: 144, height: 144).accessibilityHidden(true)
-                            Text("Не забыла?")
-                                .font(.system(size: 37, weight: .regular, design: .serif))
-                                .foregroundStyle(ink)
-                            Text("Ты живи. Я напомню.").font(.system(.subheadline)).foregroundStyle(accent)
-                        }
-                        .frame(maxWidth: 292).padding(.vertical, 30)
-                        .background(theme.warmCard.opacity(0.65), in: RoundedRectangle(cornerRadius: 30))
-                        .overlay(RoundedRectangle(cornerRadius: 30).strokeBorder(theme.warmCard, lineWidth: 5))
-                        .overlay(alignment: .topTrailing) {
-                            Image(systemName: "sparkle").font(.system(size: 22, weight: .light)).foregroundStyle(accent)
-                                .padding(20).accessibilityHidden(true)
-                        }
-                        .overlay(alignment: .bottomLeading) {
-                            EucalyptusSprig(tint: theme.sage).frame(width: 42, height: 72)
-                                .rotationEffect(.degrees(-15)).offset(x: 14, y: 12).accessibilityHidden(true)
-                        }
-                        Text("День за днём, с заботой о себе").font(.system(.footnote)).foregroundStyle(accent)
+                if glowEnabled {
+                    GlowBackdrop()
+                    VStack(spacing: 21) {
+                        Image("IconPreviewGlow")
+                            .resizable().scaledToFit()
+                            .frame(width: min(174, geo.size.width * 0.45), height: min(174, geo.size.width * 0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 40))
+                            .shadow(color: Color(red: 0.46, green: 0.30, blue: 0.29).opacity(0.18), radius: 24, x: 0, y: 12)
+                            .accessibilityHidden(true)
+                        Text("Не забыла?")
+                            .font(.system(size: 43, weight: .regular, design: .serif))
+                            .foregroundStyle(Color(red: 0.29, green: 0.18, blue: 0.20))
+                        Text("Ты живи. Я напомню.")
+                            .font(.system(.subheadline, design: .default).weight(.medium))
+                            .foregroundStyle(Color(red: 0.40, green: 0.24, blue: 0.24))
                     }.multilineTextAlignment(.center).padding(24).minimumScaleFactor(0.75)
                         .accessibilityElement(children: .combine)
                 } else {
-                VStack(spacing: theme.isLinen ? 20 : 14) {
-                    Image(theme.markName)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 120, height: 120)
-                        .accessibilityHidden(true)
-                    Text("Не забыла?")
-                        .font(theme.isLinen ? .system(size: 39, weight: .regular, design: .serif) : .custom("HelveticaNeue-LightItalic", size: 39, relativeTo: .largeTitle))
-                        .foregroundStyle(theme == .green ? Color(red: 48/255, green: 75/255, blue: 57/255) : ink)
-                    Text("Ты живи. Я напомню.")
-                        .font(theme.isLinen ? .system(.subheadline, design: .default) : .custom("HelveticaNeue-Light", size: 19, relativeTo: .body))
-                        .foregroundStyle(theme == .green ? Color(red: 82/255, green: 107/255, blue: 87/255) : accent)
+                    palette.paper
+                    VStack(spacing: 20) {
+                        Image(theme.markName).resizable().scaledToFit().frame(width: 132, height: 132).accessibilityHidden(true)
+                        Text("Не забыла?").font(.system(size: 39, weight: .regular, design: .serif)).foregroundStyle(palette.ink)
+                        Text("Ты живи. Я напомню.").font(.system(.subheadline)).foregroundStyle(palette.accent)
+                    }.multilineTextAlignment(.center).padding(24).minimumScaleFactor(0.75)
+                        .accessibilityElement(children: .combine)
                 }
-                .multilineTextAlignment(.center)
-                .minimumScaleFactor(0.75)
-                .padding(.horizontal, 24)
-                .offset(y: -12)
-                .accessibilityElement(children: .combine)
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height)
-        }
-        .ignoresSafeArea()
+            }.frame(width: geo.size.width, height: geo.size.height)
+        }.ignoresSafeArea()
     }
 }
 // One consistent, fine outline weight for the six navigation destinations.
@@ -527,7 +410,7 @@ struct HomeView: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     private var palette: Palette { theme.palette }
     private var paper: Color { palette.paper }
     private var ink: Color { palette.ink }
@@ -1378,7 +1261,7 @@ private struct WorkPlannerView: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @State private var selectedDay: Date? = nil
     @State private var monthMode = false
     @State private var draft: Reminder?
@@ -1650,7 +1533,7 @@ private struct ReminderCalendarView: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @Binding var selectedDay: Date
     let onEdit: (CalendarReminderEntry) -> Void
     let onRestore: (HistoryEntry) -> Void
@@ -1696,7 +1579,7 @@ private struct ReminderCalendarView: View {
                             dayCell(date, entries: grouped[date] ?? [])
                         }
                     }
-                    Text(theme.isModern ? "Точки — дела дня. Красные даты — праздничные выходные." : "Лепестки — дела дня. Красные даты — праздничные выходные.").font(typeface.font(.caption2)).foregroundStyle(.secondary)
+                    Text("Точки — дела дня. Красные даты — праздничные выходные.").font(typeface.font(.caption2)).foregroundStyle(.secondary)
                 }.padding(9).background(theme.isModern ? theme.panel : Color.white.opacity(0.65), in: RoundedRectangle(cornerRadius: theme.isLinen ? 11 : 20))
                     .overlay { if theme.isLinen { RoundedRectangle(cornerRadius: 11).strokeBorder(palette.shape, lineWidth: 1) } }
                 Text(selectedDay.formatted(.dateTime.day().month(.wide).year())).font(typeface.font(.title3)).foregroundStyle(palette.ink)
@@ -1727,11 +1610,10 @@ private struct ReminderCalendarView: View {
                     .padding(theme.isModern ? 5 : 0)
                     .background { if theme.isModern && selected { Circle().fill(palette.button) } }
                 HStack(spacing: 1) {
-                    ForEach(Array(shown.enumerated()), id: \.element.id) { index, entry in
-                        Ellipse()
+                    ForEach(shown) { entry in
+                        Circle()
                             .fill((theme.isLinen ? palette.accent : entry.reminder.resolvedIcon.tint).opacity(entry.completed ? 0.30 : 0.76))
-                            .frame(width: 5, height: theme.isModern ? 5 : 10)
-                            .rotationEffect(.degrees(theme.isModern ? 0 : shown.count == 1 ? -25 : Double(index - 1) * 30))
+                            .frame(width: 5, height: 5)
                     }
                     if entries.count > 3 {
                         Text("+\(entries.count - 3)").font(.system(size: 8)).foregroundStyle(palette.accent).lineLimit(1).minimumScaleFactor(0.6)
@@ -1833,7 +1715,7 @@ struct ReminderEditor: View {
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     private var palette: Palette { theme.palette }
     private var paper: Color { palette.paper }
     private var ink: Color { palette.ink }
@@ -2205,7 +2087,7 @@ private struct ShoppingListView: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var name = ""
     @State private var editing: ShoppingItem?
@@ -2364,7 +2246,7 @@ private struct NotebookView: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var draft: Thought?
     @State private var converting: Thought?
@@ -2443,7 +2325,7 @@ private struct ThoughtEditor: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var note: Thought
     @State private var confirmDelete = false
@@ -2495,7 +2377,7 @@ private struct CharacterSettings: View {
     @EnvironmentObject private var store: ReminderStore
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var example = 0
     @State private var medication = false
@@ -2551,7 +2433,7 @@ private struct SoundSettings: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var previewing = false
     @State private var message: String?
@@ -2675,7 +2557,7 @@ private struct RetryDefaultsSettings: View {
     @AppStorage(Reminder.retryDefaultKey) private var defaultMinutes = 10
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var value = ""
     var body: some View {
@@ -2709,7 +2591,7 @@ private struct PersonalNotesView: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var inVault = false
     @State private var search = ""
@@ -3028,7 +2910,7 @@ private struct NotesGate: View {
     @Environment(\.scenePhase) private var phase
     @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .green
     @AppStorage("appearance.rhythm") private var rhythmEnabled = true
-    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme }
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
     @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
     @State private var password = ""
     @State private var confirmation = ""
