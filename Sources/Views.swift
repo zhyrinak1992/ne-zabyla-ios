@@ -203,15 +203,15 @@ private struct AppearanceSettings: View {
                 }.padding(14).background(palette.paper, in: RoundedRectangle(cornerRadius: 16))
             }
             Section {
-                Button { changeIcon(nil) } label: {
+                Button { changeIcon("AppIconGlow") } label: {
                     HStack(spacing: 14) {
                         Image("IconPreviewGlow").resizable().scaledToFit().frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: 10))
                         Text("Сияние").foregroundStyle(palette.ink)
                         Spacer()
-                        if activeIcon == nil { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
+                        if activeIcon == nil || activeIcon == "AppIconGlow" { Image(systemName: "checkmark").foregroundStyle(palette.accent) }
                     }
                 }.disabled(busy || !UIApplication.shared.supportsAlternateIcons)
-                    .accessibilityAddTraits(activeIcon == nil ? .isSelected : [])
+                    .accessibilityAddTraits(activeIcon == nil || activeIcon == "AppIconGlow" ? .isSelected : [])
                 ForEach(AppearanceTheme.allCases) { choice in
                     Button { changeIcon(choice.iconName) } label: {
                         HStack(spacing: 14) {
@@ -226,7 +226,7 @@ private struct AppearanceSettings: View {
             } header: {
                 Text("Иконка приложения")
             } footer: {
-                Text(UIApplication.shared.supportsAlternateIcons ? "Выбирается независимо от темы интерфейса." : "На этом устройстве смена иконок недоступна.")
+                Text(UIApplication.shared.supportsAlternateIcons ? "Выбирается независимо от темы интерфейса. Нажми «Сияние», чтобы обновить старый значок."  : "На этом устройстве смена иконок недоступна.")
             }
         }
         .scrollContentBackground(.hidden)
@@ -284,7 +284,7 @@ private struct BrandBackground: View {
             else if theme.isRhythm {
                 LinearGradient(colors: [Color(red: 1, green: 0.90, blue: 0.84), theme.palette.paper, theme.palette.paper], startPoint: .top, endPoint: .bottom)
             } else { theme.palette.paper }
-        }.ignoresSafeArea(.container)
+        }.ignoresSafeArea(.container).allowsHitTesting(false)
     }
 }
 // Continue the system launch artwork without blocking notification handling.
@@ -402,6 +402,25 @@ private enum NavigationGlyph: Shape {
             }
         }
         return p.applying(CGAffineTransform(a: rect.width / 24, b: 0, c: 0, d: rect.height / 24, tx: rect.minX, ty: rect.minY))
+    }
+}
+
+// Dedicated screen: never compete with reminder editor sheets for presentation.
+private struct AppSettingsPage: View {
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var store: ReminderStore
+    @AppStorage(DailyDelight.preferenceKey) private var dailyDelight = true
+    @AppStorage("appearance.font") private var typeface: InterfaceFont = .standard
+    @AppStorage("appearance.theme") private var classicTheme: AppearanceTheme = .linen
+    @AppStorage("appearance.rhythm") private var rhythmEnabled = true
+    private var theme: AppearanceTheme { rhythmEnabled ? .rhythm : classicTheme.nonFloral }
+    private var palette: Palette { theme.palette }
+    private var ink: Color { palette.ink }
+    private var accent: Color { palette.accent }
+    var body: some View {
+        NavigationStack {
+            Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) }; if !store.notebook.notes.isEmpty { NavigationLink { NotebookView().toolbar(.visible, for: .navigationBar).navigationTitle("Сохранённые мысли") } label: { Label("Сохранённые мысли", systemImage: "book.closed") } } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Сводка невыполненных дел без звука каждые 30 минут. Список обновляется при открытии приложения и действиях с напоминаниями; при закрытом приложении может оставаться прежним. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); Toggle("Рабочие задачи · раз в час", isOn: Binding(get: { store.workHourlySummary }, set: { store.setWorkHourlySummary($0) })); Text("Тихий общий сигнал без названий задач, если есть невыполненные задачи на сегодня или просроченные. После выполнения всех актуальных задач он прекращается. Если сроки наступают при закрытом приложении, заранее планируется один сигнал; для часовых повторов открой приложение.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")).foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+        }
     }
 }
 
@@ -554,7 +573,7 @@ struct HomeView: View {
                         navigationItem("Настройки", symbol: .settings, selected: false) {
                             notesStore.lock()
                             showSettings = true
-                        }
+                        }.accessibilityIdentifier("home.settings")
                     }.buttonStyle(.plain)
                     }
 
@@ -589,7 +608,9 @@ struct HomeView: View {
         }
         .sheet(item: $draft) { r in ReminderEditor(reminder: r, editing: true) }
         .sheet(item: $dateDraft) { entry in ReminderEditor(reminder: entry.reminder, editing: true, focusDate: entry.due) }
-        .sheet(isPresented: $showSettings) { NavigationStack { Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) }; if !store.notebook.notes.isEmpty { NavigationLink { NotebookView().toolbar(.visible, for: .navigationBar).navigationTitle("Сохранённые мысли") } label: { Label("Сохранённые мысли", systemImage: "book.closed") } } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Text("Сводка невыполненных дел без звука каждые 30 минут. Список обновляется при открытии приложения и действиях с напоминаниями; при закрытом приложении может оставаться прежним. После выполнения последнего дела оно прекращается. Для следующего дела заранее планируется один тихий сигнал; полный цикл возобновляется при открытии приложения или действии с напоминанием. Положение стопки определяет iPhone.").font(typeface.font(.footnote)).foregroundStyle(.secondary); Toggle("Рабочие задачи · раз в час", isOn: Binding(get: { store.workHourlySummary }, set: { store.setWorkHourlySummary($0) })); Text("Тихий общий сигнал без названий задач, если есть невыполненные задачи на сегодня или просроченные. После выполнения всех актуальных задач он прекращается. Если сроки наступают при закрытом приложении, заранее планируется один сигнал; для часовых повторов открой приложение.").font(typeface.font(.footnote)).foregroundStyle(.secondary); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }; Text("Чтобы читать текст на экране блокировки, включи показ уведомлений и предпросмотр в настройках iPhone. Длительное нажатие раскрывает кнопки. Периодически открывай приложение, чтобы обновлять запас уведомлений.").font(typeface.font(.footnote)) }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")).foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { showSettings = false } } } } }
+        .fullScreenCover(isPresented: $showSettings) {
+            AppSettingsPage().environmentObject(store)
+        }
     }
     private var rhythmToolbar: some View {
         HStack(spacing: 2) {
@@ -608,8 +629,8 @@ struct HomeView: View {
                 }.accessibilityLabel(showSections ? "Вернуться к делам" : "Разделы и история")
             }
             Button { notesStore.lock(); showSettings = true } label: {
-                Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 44, height: 44)
-            }.accessibilityLabel("Настройки")
+                Image(systemName: "gearshape").font(.system(size: 18)).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.accessibilityLabel("Настройки").accessibilityIdentifier("home.settings")
             if !showNotes && !showWork && !showShopping && !showSections && (showCalendar || !isBrowsingPast) {
                 Button { addDate = showCalendar ? calendarDay : selectedHomeDay; showAdd = true } label: {
                     Image(systemName: "plus").font(.system(size: 17, weight: .semibold))
@@ -652,6 +673,7 @@ struct HomeView: View {
                     .accessibilityHidden(true)
                 Text(title).font(typeface.font(.caption2)).lineLimit(1).minimumScaleFactor(0.65)
             }.frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
                 .foregroundStyle(selected ? ink : accent)
         }.accessibilityAddTraits(selected ? .isSelected : [])
     }

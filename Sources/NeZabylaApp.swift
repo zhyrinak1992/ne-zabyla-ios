@@ -688,6 +688,25 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     @StateObject private var store = ReminderStore.shared
     @Environment(\.scenePhase) private var phase
     @State private var showSplash = true
+    // A one-time upgrade refresh gives SpringBoard an explicit new icon identity.
+    // Keep an intentional nonfloral alternate; never clear data or preferences.
+    @MainActor private func refreshGlowIconIfNeeded() {
+        let defaults = UserDefaults.standard
+        let key = "appearance.glowIconUpgrade63"
+        guard !defaults.bool(forKey: key) else { return }
+        let app = UIApplication.shared
+        guard app.applicationState == .active, app.supportsAlternateIcons else { return }
+        let selected = app.alternateIconName
+        let hadPriorData = ["appearance.theme", "appearance.rhythm", "appearance.font", "reminders.v1", "appearance.glow"].contains { defaults.object(forKey: $0) != nil }
+        defaults.set(true, forKey: key)
+        if selected == "AppIconGlow" || selected == "AppIconLinen" || selected == "AppIconWarmMorning" { return }
+        // New installations already have the new primary icon. A legacy or
+        // cached icon is best refreshed on an upgrade, not on every launch.
+        guard selected != nil || hadPriorData else { return }
+        app.setAlternateIconName("AppIconGlow") { _ in
+            // A declined or failed system change can be retried in Appearance.
+        }
+    }
     var body: some Scene {
         WindowGroup {
             ZStack {
@@ -708,6 +727,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
                     guard !Task.isCancelled else { return }
                     withAnimation(.easeOut(duration: 0.25)) { showSplash = false }
+                    do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+                    refreshGlowIconIfNeeded()
                 }
                 .task(id: phase) {
                     guard phase == .active else { return }

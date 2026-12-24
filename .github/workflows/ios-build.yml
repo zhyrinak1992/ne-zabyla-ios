@@ -56,6 +56,7 @@ jobs:
               assert not (root / ("AppIcon" + name + ".appiconset")).exists()
               assert not (root / ("IconPreview" + name + ".imageset")).exists()
           assert (root / "IconPreviewGlow.imageset/Icon.png").is_file()
+          assert (root / "AppIconGlow.appiconset/AppIcon.png").read_bytes() == b
           linen = (root / "AppIconLinen.appiconset/Icon.png").read_bytes()
           assert linen[:8] == b"\x89PNG\r\n\x1a\n"
           assert struct.unpack_from(">II", linen, 16) == (1024, 1024)
@@ -106,6 +107,14 @@ jobs:
               assert f'navigationItem("{label}"' in nav
           assert nav.count("navigationItem(") == 5
           assert 'accessibilityLabel("Настройки")' in views and 'Разделы и история' in views
+          assert '.fullScreenCover(isPresented: $showSettings)' in views
+          assert '.sheet(isPresented: $showSettings)' not in views
+          assert 'private struct AppSettingsPage: View' in views
+          assert views.count('accessibilityIdentifier("home.settings")') == 2
+          assert 'Button { changeIcon("AppIconGlow") }' in views
+          assert "AppIconGlow" in project
+          assert 'app.setAlternateIconName("AppIconGlow")' in app
+          assert 'appearance.glowIconUpgrade63' in app
           assert 'if index != 4 { notesStore.lock() }' in views
           assert 'DisclosureGroup("Дополнительно", isExpanded: $editorDetails)' in views
           assert 'DisclosureGroup("Праздники и паузы", isExpanded: $editorPause)' in views
@@ -218,8 +227,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.32"
-              assert info["CFBundleVersion"] == "62"
+              assert info["CFBundleShortVersionString"] == "0.10.33"
+              assert info["CFBundleVersion"] == "63"
               assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
@@ -242,7 +251,7 @@ jobs:
               for name in ("MarckScript-Regular.ttf", "Pacifico-Regular.ttf", "Neucha.ttf", "marckscript-OFL.txt", "pacifico-OFL.txt", "neucha-OFL.txt"):
                   assert root + "Fonts/" + name in ipa.namelist(), name
               alternatives = info["CFBundleIcons"]["CFBundleAlternateIcons"]
-              assert set(alternatives) == {"AppIconLinen", "AppIconWarmMorning"}, alternatives
+              assert set(alternatives) == {"AppIconGlow", "AppIconLinen", "AppIconWarmMorning"}, alternatives
               for name, metadata in alternatives.items():
                   files = metadata.get("CFBundleIconFiles", [])
                   if files:
