@@ -110,6 +110,11 @@ jobs:
           assert '.fullScreenCover(isPresented: $showSettings)' in views
           assert '.sheet(isPresented: $showSettings)' not in views
           assert 'private struct AppSettingsPage: View' in views
+          settings = views.split("private struct AppSettingsPage: View", 1)[1].split("struct HomeView: View", 1)[0]
+          for long_copy in ("Сводка невыполненных дел без звука каждые 30 минут", "Тихий общий сигнал без названий задач", "Чтобы читать текст на экране блокировки"):
+              assert long_copy not in settings
+          for label in ('Toggle("Тихое обновление каждые 30 минут"', 'Toggle("Рабочие задачи · раз в час"', 'Button("Разрешить уведомления")', 'Button("Настройки iPhone")', 'store.setHourlyStackRefresh($0)', 'store.setWorkHourlySummary($0)'):
+              assert label in settings
           assert views.count('accessibilityIdentifier("home.settings")') == 2
           assert 'Button { changeIcon("AppIconGlow") }' in views
           assert "AppIconGlow" in project
@@ -227,8 +232,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.33"
-              assert info["CFBundleVersion"] == "63"
+              assert info["CFBundleShortVersionString"] == "0.10.34"
+              assert info["CFBundleVersion"] == "64"
               assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"
