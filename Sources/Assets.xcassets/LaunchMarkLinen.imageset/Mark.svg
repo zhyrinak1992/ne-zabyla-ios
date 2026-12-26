@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="160" height="160" viewBox="130 130 764 764">
+  <defs>
+    <linearGradient id="card" x1="0" y1="0" x2="0.8" y2="1"><stop stop-color="#FFFDF8"/><stop offset="1" stop-color="#E9D9C7"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#A58B70"/><stop offset="1" stop-color="#75604C"/></linearGradient>
+  </defs>
+  <rect x="215" y="221" width="598" height="598" rx="177" fill="#74614F" opacity=".11"/>
+  <rect x="211" y="210" width="598" height="598" rx="177" fill="#C5AE97" opacity=".55"/>
+  <rect x="205" y="191" width="598" height="598" rx="177" fill="url(#card)" stroke="#FCF8F1" stroke-width="8"/>
+  <rect x="262" y="247" width="484" height="484" rx="145" fill="none" stroke="#E4D4C1" stroke-width="3"/>
+  <rect x="337" y="321" width="332" height="332" rx="91" fill="none" stroke="url(#ink)" stroke-width="26"/>
+  <path d="M398 494 L475 569 L616 420" fill="none" stroke="url(#ink)" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M697 260 Q700 284 724 287 Q700 290 697 314 Q694 290 670 287 Q694 284 697 260Z" fill="#A58B70"/>
+</svg>
