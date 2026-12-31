@@ -76,6 +76,47 @@ import EventKit
     @Published private(set) var soundPermission: UNNotificationSetting = .notSupported
     private let testID = "nezabyla.sound-test"
     private let hourlyRefreshID = "nezabyla.hourly-stack-refresh"
+    private var personalSummaryIDs: [String] {
+        [hourlyRefreshID] + (1...StackRefreshMode.offlineCount).map { hourlyRefreshID + ".\($0)" }
+    }
+    @Published private(set) var personalSummaryInterval = SummaryInterval.load(SummaryInterval.personalKey)
+    @Published private(set) var workSummaryInterval = SummaryInterval.load(SummaryInterval.workKey)
+    @Published private(set) var compactNotices = UserDefaults.standard.object(forKey: "notifications.compactNotices") as? Bool ?? true
+    @Published private(set) var separateTasks = UserDefaults.standard.object(forKey: "notifications.separateTasks") as? Bool ?? true
+    func setCompactNotices(_ enabled: Bool) {
+        guard compactNotices != enabled else { return }
+        compactNotices = enabled
+        UserDefaults.standard.set(enabled, forKey: "notifications.compactNotices")
+        dirty = true
+        Task { await replan() }
+    }
+    func setSeparateTasks(_ enabled: Bool) {
+        guard separateTasks != enabled else { return }
+        separateTasks = enabled
+        UserDefaults.standard.set(enabled, forKey: "notifications.separateTasks")
+        dirty = true
+        Task { await replan() }
+    }
+    func setPersonalSummaryInterval(_ choice: SummaryInterval) {
+        guard choice != personalSummaryInterval else { return }
+        personalSummaryInterval = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: SummaryInterval.personalKey)
+        dirty = true
+        Task { await replan() }
+    }
+    func setWorkSummaryInterval(_ choice: SummaryInterval) {
+        guard choice != workSummaryInterval else { return }
+        workSummaryInterval = choice
+        UserDefaults.standard.set(choice.rawValue, forKey: SummaryInterval.workKey)
+        cancelWorkSummary()
+        dirty = true
+        Task { await replan() }
+    }
+    func personalSummaryIsActionable() -> Bool {
+        hourlyStackRefresh && remindersReadable &&
+        !StackRefreshMode.openTitles(reminders, now: Date()).isEmpty
+    }
+    func isPersonalSummary(_ id: String) -> Bool { personalSummaryIDs.contains(id) }
     @Published private(set) var hourlyStackRefresh = UserDefaults.standard.object(forKey: "notifications.hourlyStackRefresh") as? Bool ?? true
     func setHourlyStackRefresh(_ enabled: Bool) {
         guard enabled != hourlyStackRefresh else { return }
@@ -83,69 +124,73 @@ import EventKit
         UserDefaults.standard.set(enabled, forKey: "notifications.hourlyStackRefresh")
         dirty = true
         if !enabled {
-            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
-            center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+            center.removePendingNotificationRequests(withIdentifiers: personalSummaryIDs)
+            center.removeDeliveredNotifications(withIdentifiers: personalSummaryIDs)
         }
         Task { await replan() }
     }
-    // One service request: repeat only while an actionable occurrence is open.
-    // When idle, optionally reserve one follow-up to the next real alert.
+    // Repeat while the app knows tasks are open. If the next task is still
+    // future, reserve a short series of quiet follow-ups: iOS does not wake
+    // a suspended app merely because a local alert was delivered.
     private func reconcileHourlyRefresh(_ existing: [UNNotificationRequest], plan: [PlannedNotice]) async {
         let now = Date()
+        let interval = personalSummaryInterval.seconds
         let nextFire = plan.first(where: { $0.fire > now })?.fire
-        let mode = StackRefreshMode.resolve(reminders, enabled: hourlyStackRefresh && remindersReadable, now: now, nextFire: nextFire)
-        if mode != .repeating {
-            center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+        let mode = StackRefreshMode.resolve(reminders, enabled: hourlyStackRefresh && remindersReadable, now: now, nextFire: nextFire, interval: interval)
+        let summaryThread = separateTasks ? StackRefreshMode.threadID : NotificationGrouping.threadID
+        func content(at date: Date) -> UNMutableNotificationContent {
+            let titles = StackRefreshMode.openTitles(reminders, now: date)
+            let value = UNMutableNotificationContent()
+            value.title = titles.isEmpty ? "Личные дела" : "Осталось дел: \(titles.count)"
+            value.body = titles.isEmpty ? "Проверь напоминания." :
+                titles.prefix(5).map { "○ " + $0 }.joined(separator: "\n") +
+                (titles.count > 5 ? "\nИ ещё \(titles.count - 5)" : "")
+            value.sound = nil
+            value.interruptionLevel = .active
+            value.threadIdentifier = summaryThread
+            return value
         }
-        if mode == .off {
-            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
+        var wanted: [(String, Date, Bool)] = []
+        switch mode {
+        case .off:
+            center.removePendingNotificationRequests(withIdentifiers: personalSummaryIDs)
+            center.removeDeliveredNotifications(withIdentifiers: personalSummaryIDs)
             return
-        }
-        let titles = StackRefreshMode.openTitles(reminders, now: now)
-        let summaryTitle = titles.isEmpty ? "Не забыла?" : "Не забыла? · Осталось дел: \(titles.count)"
-        let summaryBody = titles.isEmpty ? "Проверь актуальные напоминания в приложении." :
-            titles.prefix(5).map { "○ " + $0 }.joined(separator: "\n") +
-            (titles.count > 5 ? "\nИ ещё \(titles.count - 5)" : "")
-        if let old = existing.first(where: { $0.identifier == hourlyRefreshID }),
-           old.content.title == summaryTitle, old.content.body == summaryBody,
-           let trigger = old.trigger as? UNTimeIntervalNotificationTrigger,
-           old.content.sound == nil,
-           old.content.threadIdentifier == NotificationGrouping.threadID,
-           old.content.interruptionLevel == .active {
-            switch mode {
-            case .repeating:
-                if trigger.repeats, trigger.timeInterval == 1800 { return }
-            case .waiting(let fire):
-                if !trigger.repeats, let oldFire = trigger.nextTriggerDate(),
-                   abs(oldFire.timeIntervalSince(fire)) < 2 { return }
-            case .off: break
+        case .repeating:
+            wanted = [(hourlyRefreshID, now.addingTimeInterval(interval), true)]
+        case .waiting(let fire):
+            wanted = StackRefreshMode.offlineDates(first: fire, interval: interval).enumerated().map {
+                (personalSummaryIDs[$0.offset + 1], $0.element, false)
             }
         }
-        let content = UNMutableNotificationContent()
-        center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
-        content.title = summaryTitle
-        content.body = summaryBody
-        content.sound = nil
-        content.interruptionLevel = .active
-        content.threadIdentifier = NotificationGrouping.threadID
-        let trigger: UNTimeIntervalNotificationTrigger
-        switch mode {
-        case .repeating:
-            trigger = UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)
-        case .waiting(let fire):
-            trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, fire.timeIntervalSinceNow), repeats: false)
-        case .off: return
+        let wantedIDs = Set(wanted.map { $0.0 })
+        let retired = personalSummaryIDs.filter { !wantedIDs.contains($0) }
+        center.removePendingNotificationRequests(withIdentifiers: retired)
+        center.removeDeliveredNotifications(withIdentifiers: retired)
+        for (id, fire, repeats) in wanted {
+            if dirty { break }
+            let value = content(at: repeats ? now : fire)
+            // Do not schedule an empty predicted follow-up.
+            if !repeats && StackRefreshMode.openTitles(reminders, now: fire).isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: [id])
+                continue
+            }
+            if let old = existing.first(where: { $0.identifier == id }),
+               old.content.title == value.title, old.content.body == value.body,
+               old.content.threadIdentifier == value.threadIdentifier,
+               old.content.sound == nil, old.content.interruptionLevel == .active,
+               let trigger = old.trigger as? UNTimeIntervalNotificationTrigger,
+               trigger.repeats == repeats {
+                if repeats && trigger.timeInterval == interval { continue }
+                if !repeats, let oldFire = trigger.nextTriggerDate(), abs(oldFire.timeIntervalSince(fire)) < 2 { continue }
+            }
+            let trigger = UNTimeIntervalNotificationTrigger(timeInterval: repeats ? interval : max(1, fire.timeIntervalSinceNow), repeats: repeats)
+            do { try await center.add(UNNotificationRequest(identifier: id, content: value, trigger: trigger)) }
+            catch { warning = "Не удалось настроить тихое обновление: " + error.localizedDescription }
         }
-        do {
-            try await center.add(UNNotificationRequest(identifier: hourlyRefreshID, content: content, trigger: trigger))
-        } catch {
-            warning = "Не удалось настроить тихое обновление: " + error.localizedDescription
-        }
-        // Changes during add() invalidate the previous decision; the dirty loop
-        // will reconcile from fresh data. Never leave an obsolete repeat running.
         if dirty || !hourlyStackRefresh {
-            center.removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])
-            center.removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])
+            center.removePendingNotificationRequests(withIdentifiers: personalSummaryIDs)
+            center.removeDeliveredNotifications(withIdentifiers: personalSummaryIDs)
         }
     }
     @Published private(set) var workHourlySummary = UserDefaults.standard.object(forKey: "notifications.workHourlySummary") as? Bool ?? true
@@ -172,7 +217,7 @@ import EventKit
     private func reconcileWorkSummary(_ existing: [UNNotificationRequest]) async {
         let now = Date(), id = WorkSummaryMode.requestID
         let enabled = workHourlySummary && remindersReadable
-        let mode = WorkSummaryMode.resolve(reminders, enabled: enabled, now: now)
+        let mode = WorkSummaryMode.resolve(reminders, enabled: enabled, now: now, repeatInterval: workSummaryInterval.seconds)
         if !enabled || !WorkSummaryMode.hasOpen(reminders, now: now) {
             center.removeDeliveredNotifications(withIdentifiers: [id])
         }
@@ -181,14 +226,14 @@ import EventKit
             return
         }
         if let old = existing.first(where: { $0.identifier == id }),
-           old.content.title == "Не забыла?", old.content.body == WorkSummaryMode.body,
+           old.content.title == "Работа", old.content.body == WorkSummaryMode.body,
            old.content.sound == nil, old.content.categoryIdentifier.isEmpty,
            old.content.threadIdentifier == WorkSummaryMode.threadID,
            old.content.interruptionLevel == .active,
            let trigger = old.trigger as? UNTimeIntervalNotificationTrigger {
             switch mode {
             case .repeating:
-                if trigger.repeats, trigger.timeInterval == WorkSummaryMode.interval { return }
+                if trigger.repeats, trigger.timeInterval == workSummaryInterval.seconds { return }
             case .waiting(let fire):
                 if !trigger.repeats, let oldFire = trigger.nextTriggerDate(), oldFire > now {
                     if abs(oldFire.timeIntervalSince(fire)) < 2 { return }
@@ -201,7 +246,7 @@ import EventKit
             }
         }
         let content = UNMutableNotificationContent()
-        content.title = "Не забыла?"
+        content.title = "Работа"
         content.body = WorkSummaryMode.body
         content.sound = nil
         content.interruptionLevel = .active
@@ -210,7 +255,7 @@ import EventKit
         let trigger: UNTimeIntervalNotificationTrigger
         switch mode {
         case .repeating:
-            trigger = UNTimeIntervalNotificationTrigger(timeInterval: WorkSummaryMode.interval, repeats: true)
+            trigger = UNTimeIntervalNotificationTrigger(timeInterval: workSummaryInterval.seconds, repeats: true)
         case .waiting(let fire):
             trigger = UNTimeIntervalNotificationTrigger(timeInterval: max(1, fire.timeIntervalSinceNow), repeats: false)
         case .off: return
@@ -247,8 +292,8 @@ import EventKit
             throw NSError(domain: "NeZabyla", code: 2, userInfo: [NSLocalizedDescriptionKey: "Включи «Звуки» в настройках уведомлений iPhone."])
         }
         let content = UNMutableNotificationContent()
-        content.title = "Не забыла?"
-        content.body = "Проверка уведомления"
+        content.title = "Пробное напоминание"
+        content.body = "Так будет звучать уведомление."
         content.sound = notificationSound(tone)
         try await center.add(UNNotificationRequest(identifier: testID, content: content, trigger: UNTimeIntervalNotificationTrigger(timeInterval: 5, repeats: false)))
     }
@@ -260,6 +305,16 @@ import EventKit
     private let file = "reminders.v1"
     private var phraseRotation = PhraseRotation.load()
     private init() {
+        // One-time sound refresh; respect deliberate silence. The picker
+        // still exposes all previously approved sounds.
+        let defaults = UserDefaults.standard
+        if !defaults.bool(forKey: "notifications.calmUpgrade65") {
+            if defaults.string(forKey: NoticeTone.preferenceKey) != NoticeTone.silent.rawValue {
+                tone = .calm
+                tone.persist(to: defaults)
+            }
+            defaults.set(true, forKey: "notifications.calmUpgrade65")
+        }
         UserDefaults.standard.removeObject(forKey: "notifications.allTimeSensitive")
         center.removePendingNotificationRequests(withIdentifiers: [testID])
         center.removeDeliveredNotifications(withIdentifiers: [testID])
@@ -561,7 +616,9 @@ import EventKit
             let snapshot = reminders
             let tone = self.tone
             let character = self.character
-            let plan = Planner.plan(snapshot, now: Date())
+            // 58 ordinary requests + 4 personal service requests + 1 work
+            // summary + 1 sound test fit within the iOS 64-request queue.
+            let plan = Planner.plan(snapshot, now: Date(), limit: 58)
             let existing = await center.pendingNotificationRequests()
             if dirty { continue }
             let previousRotation = phraseRotation
@@ -569,7 +626,7 @@ import EventKit
             if phraseRotation != previousRotation { phraseRotation.persist() }
             let wanted = Set(plan.map(\.id))
             let byID = Dictionary(uniqueKeysWithValues: existing.map { ($0.identifier, $0) })
-            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && $0 != hourlyRefreshID && $0 != WorkSummaryMode.requestID && !wanted.contains($0) })
+            center.removePendingNotificationRequests(withIdentifiers: existing.map(\.identifier).filter { $0 != testID && !personalSummaryIDs.contains($0) && $0 != WorkSummaryMode.requestID && !wanted.contains($0) })
             // Keep unchanged pending requests; do not reset their countdown.
             for n in plan {
                 if dirty { break }
@@ -577,15 +634,16 @@ import EventKit
                 let delay = n.fire.timeIntervalSinceNow
                 guard delay > 0 else { continue }
                 let content = UNMutableNotificationContent()
-                content.title = "Не забыла?"
+                content.title = compactNotices ? r.title : "Не забыла?"
                 content.sound = notificationSound(tone)
                 content.interruptionLevel = .active
-                content.body = r.notificationBody(at: n.index, occurrence: n.occurrence, character: character, variant: variants[n.id])
-                if !r.medication && r.rule != .once {
+                content.body = compactNotices ? r.compactNotificationBody(at: n.index, occurrence: n.occurrence) :
+                    r.notificationBody(at: n.index, occurrence: n.occurrence, character: character, variant: variants[n.id])
+                if !r.medication && r.rule != .once && (!compactNotices || !Calendar.current.isDate(r.displayDate(n.occurrence), inSameDayAs: n.fire)) {
                     content.subtitle = r.displayDate(n.occurrence).formatted(date: .abbreviated, time: .shortened)
                 }
                 content.categoryIdentifier = r.medication ? "MED" : "TASK"
-                content.threadIdentifier = NotificationGrouping.threadID
+                content.threadIdentifier = separateTasks ? NotificationGrouping.taskThreadID(r.id) : NotificationGrouping.threadID
                 content.userInfo = ["reminder": r.id.uuidString, "due": n.occurrence.timeIntervalSince1970, "fire": n.fire.timeIntervalSince1970, "tone": tone.rawValue]
                 if let old = byID[n.id], old.content.title == content.title,
                    old.content.body == content.body, old.content.subtitle == content.subtitle,
@@ -610,7 +668,7 @@ import EventKit
             if dirty { continue }
             let pending = await center.pendingNotificationRequests()
             if dirty { continue }
-            let reminderRequests = pending.filter { $0.identifier != testID && $0.identifier != hourlyRefreshID && $0.identifier != WorkSummaryMode.requestID }
+            let reminderRequests = pending.filter { $0.identifier != testID && !personalSummaryIDs.contains($0.identifier) && $0.identifier != WorkSummaryMode.requestID }
             scheduledCount = reminderRequests.count
             lastScheduled = reminderRequests.compactMap { ($0.trigger as? UNTimeIntervalNotificationTrigger)?.nextTriggerDate() }.max()
             let delivered = await center.deliveredNotifications()
@@ -654,6 +712,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        if await ReminderStore.shared.isPersonalSummary(notification.request.identifier) {
+            guard await ReminderStore.shared.personalSummaryIsActionable() else {
+                center.removeDeliveredNotifications(withIdentifiers: [notification.request.identifier])
+                await ReminderStore.shared.replan()
+                return []
+            }
+            return [.banner, .list]
+        }
         if notification.request.identifier == WorkSummaryMode.requestID {
             guard await ReminderStore.shared.workSummaryIsActionable() else {
                 center.removeDeliveredNotifications(withIdentifiers: [WorkSummaryMode.requestID])
@@ -670,6 +736,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if await ReminderStore.shared.isPersonalSummary(response.notification.request.identifier) {
+            await ReminderStore.shared.replan()
+            return
+        }
         if response.notification.request.identifier == WorkSummaryMode.requestID {
             await ReminderStore.shared.replan()
             return

@@ -236,6 +236,13 @@ struct Reminder: Codable, Identifiable {
         return true
     }
     var vary = false
+    // Optional on disk: older reminders decode unchanged; medication is always
+    // protected when automatic retries are enabled.
+    var priorityPreference: Bool? = nil
+    var priority: Bool {
+        get { medication || priorityPreference == true }
+        set { priorityPreference = newValue }
+    }
     // Optional on disk for backward compatibility: missing in older versions
     // means the previously universal retry behavior. New tasks default to off.
     var automaticRetryPreference: Bool? = false
@@ -548,6 +555,13 @@ struct Reminder: Codable, Identifiable {
         }
         return true
     }
+    func compactNotificationBody(at index: Int, occurrence: Date, calendar c: Calendar = .current) -> String {
+        let prompt = medication ? (index > 0 ? "Уже приняла?" : "Пора принять лекарство.") :
+            (index > 0 ? "Ещё не выполнено." : "Пора выполнить.")
+        let details = [isWork ? (workNote ?? "") : "", note(on: occurrence, calendar: c)]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return ([prompt] + details).joined(separator: "\n")
+    }
     func notificationBody(at index: Int, occurrence: Date, character: ReminderCharacter = .humorous, variant: Int? = nil, calendar c: Calendar = .current) -> String {
         let base = body(at: index, character: character, variant: variant)
         let details = [isWork ? (workNote ?? "") : "", note(on: occurrence, calendar: c)]
@@ -722,7 +736,30 @@ struct ShoppingList: Codable, Equatable {
     mutating func clearPurchased() { items.removeAll { $0.purchased } }
 }
 // The stack heartbeat is independent from individual task retries.
+enum SummaryInterval: Int, CaseIterable, Identifiable {
+    case halfHour = 30, hour = 60, twoHours = 120, threeHours = 180
+    var id: Int { rawValue }
+    var seconds: TimeInterval { Double(rawValue * 60) }
+    var label: String {
+        switch self {
+        case .halfHour: return "30 минут"
+        case .hour: return "1 час"
+        case .twoHours: return "2 часа"
+        case .threeHours: return "3 часа"
+        }
+    }
+    static let personalKey = "notifications.personalSummaryMinutes"
+    static let workKey = "notifications.workSummaryMinutes"
+    static func load(_ key: String, defaults: UserDefaults = .standard) -> Self {
+        Self(rawValue: defaults.integer(forKey: key)) ?? .hour
+    }
+}
 enum StackRefreshMode: Equatable {
+    static let threadID = "nezabyla.personal-summary"
+    static let offlineCount = 4
+    static func offlineDates(first: Date, interval: TimeInterval) -> [Date] {
+        (0..<offlineCount).map { first.addingTimeInterval(Double($0) * interval) }
+    }
     case off
     case repeating
     case waiting(Date)
@@ -733,7 +770,7 @@ enum StackRefreshMode: Equatable {
             }
         }.map { $0.title }
     }
-    static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, nextFire: Date?, calendar c: Calendar = .current) -> Self {
+    static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, nextFire: Date?, calendar c: Calendar = .current, interval: TimeInterval = 1800) -> Self {
         guard enabled else { return .off }
         let hasOpen = reminders.contains { r in
             guard r.sendsNotifications, r.enabled, !r.archived else { return false }
@@ -744,7 +781,7 @@ enum StackRefreshMode: Equatable {
         if hasOpen { return .repeating }
         // A closed app cannot start a repeating timer on delivery of a local alert.
         // Reserve only one silent follow-up for the next planned real alert.
-        if let nextFire, nextFire > now { return .waiting(nextFire.addingTimeInterval(1800)) }
+        if let nextFire, nextFire > now { return .waiting(nextFire.addingTimeInterval(interval)) }
         return .off
     }
 }
@@ -776,7 +813,7 @@ enum WorkSummaryMode: Equatable {
         reminders.contains { actionable($0, at: now, calendar: c) }
     }
 
-    static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, calendar c: Calendar = .current) -> Self {
+    static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, calendar c: Calendar = .current, repeatInterval: TimeInterval = WorkSummaryMode.interval) -> Self {
         guard enabled else { return .off }
         let work = reminders.filter { $0.isWork && !$0.medication && $0.enabled && !$0.archived }
         let today = LocalDay.key(now, calendar: c)
@@ -798,7 +835,7 @@ enum WorkSummaryMode: Equatable {
             for due in occurrences where r.completed[r.key(due)] == nil && !r.isSkipped(due, calendar: c) {
                 let display = r.displayDate(due, calendar: c)
                 let anchor = max(display, r.snoozed[r.key(due)] ?? display)
-                let first = (c.startOfDay(for: anchor) <= c.startOfDay(for: now) ? now : anchor).addingTimeInterval(interval)
+                let first = (c.startOfDay(for: anchor) <= c.startOfDay(for: now) ? now : anchor).addingTimeInterval(repeatInterval)
                 guard let fire = r.allowedSnooze(first, calendar: c) else { continue }
                 if next.map({ fire < $0 }) ?? true { next = fire }
             }
@@ -816,6 +853,7 @@ struct DeliveredNoticeStamp {
 }
 enum NotificationGrouping {
     static let threadID = "nezabyla.all-reminders"
+    static func taskThreadID(_ reminderID: UUID) -> String { "nezabyla.task." + reminderID.uuidString }
     static func olderDuplicates(_ notices: [DeliveredNoticeStamp]) -> [String] {
         let groups = Dictionary(grouping: notices) {
             $0.reminderID.uuidString + "|" + String($0.occurrence.timeIntervalSince1970)
@@ -900,6 +938,8 @@ struct Planner {
         }
         var queues: [[PlannedNotice]] = []
         var upcoming: [[PlannedNotice]] = []
+        var priorityQueues: [[PlannedNotice]] = []
+        var priorityStarts: [[PlannedNotice]] = []
         for r in reminders.filter({ $0.enabled && $0.sendsNotifications }).sorted(by: { $0.id.uuidString < $1.id.uuidString }) {
             let from = r.rule == .once ? r.start : c.startOfDay(for: r.start)
             let dates = r.occurrenceCandidates(from: from, through: future, calendar: c)
@@ -941,7 +981,16 @@ struct Planner {
             let candidates = chains.flatMap { $0 }.sorted(by: earlier)
             if !candidates.isEmpty {
                 queues.append(candidates)
-                upcoming.append(Array(starts.sorted(by: earlier).prefix(3)))
+                let futureStarts = Array(starts.sorted(by: earlier).prefix(3))
+                upcoming.append(futureStarts)
+                if r.priority && r.automaticRetry {
+                    // Reserve the earliest unfinished occurrence, not retries
+                    // from distant future dates. Keep its following dates too.
+                    if let first = candidates.first {
+                        priorityQueues.append(Array(candidates.filter { $0.occurrence == first.occurrence }.prefix(24)))
+                        priorityStarts.append(futureStarts)
+                    }
+                }
             }
         }
         var chosen: [PlannedNotice] = []
@@ -950,8 +999,25 @@ struct Planner {
             guard chosen.count < capacity, seen.insert(n.id).inserted else { return }
             chosen.append(n)
         }
-        // Every task gets its earliest alert before any task gets a second slot.
-        for n in queues.compactMap({ $0.first }).sorted(by: earlier) { add(n) }
+        // First cover today's tasks; don't let distant future alerts displace
+        // an active priority retry when the queue is crowded.
+        let firstAlerts = queues.compactMap({ $0.first }).sorted(by: earlier)
+        let cutoff = now.addingTimeInterval(24 * 3600)
+        for n in firstAlerts where n.fire <= cutoff { add(n) }
+        for n in priorityQueues.compactMap({ $0.first }).sorted(by: earlier) { add(n) }
+        // First protect the next scheduled date of important tasks, then
+        // reserve near-term retries in fair rounds before distant ordinary dates.
+        // Leave at least a quarter of remaining capacity for other tasks.
+        for n in priorityStarts.compactMap({ $0.first }).sorted(by: earlier) { add(n) }
+        let priorityBudget = chosen.count + max(0, (capacity - chosen.count) * 3 / 4)
+        for rank in 0..<24 {
+            for n in priorityQueues.compactMap({ $0.count > rank ? $0[rank] : nil }).sorted(by: earlier) {
+                if chosen.count < priorityBudget { add(n) }
+            }
+        }
+        // Allocate first alerts for the remaining future tasks before reserving
+        // additional future dates.
+        for n in firstAlerts { add(n) }
         // Protect up to three upcoming regular dates per task, in rounds.
         // On overload, earlier dates win within each round.
         for rank in 0..<3 {

@@ -417,9 +417,39 @@ private struct AppSettingsPage: View {
     private var palette: Palette { theme.palette }
     private var ink: Color { palette.ink }
     private var accent: Color { palette.accent }
+    private var notificationSettings: some View {
+        Section("Уведомления") {
+            Group {
+                Toggle("Короткие уведомления", isOn: Binding(get: { store.compactNotices }, set: { store.setCompactNotices($0) }))
+                Toggle("Отдельно по задачам", isOn: Binding(get: { store.separateTasks }, set: { store.setSeparateTasks($0) }))
+                Toggle("Тихая сводка личных дел", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) }))
+                if store.hourlyStackRefresh {
+                    Picker("Частота личной сводки", selection: Binding(get: { store.personalSummaryInterval }, set: { store.setPersonalSummaryInterval($0) })) {
+                        ForEach(SummaryInterval.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+                Toggle("Тихая сводка по работе", isOn: Binding(get: { store.workHourlySummary }, set: { store.setWorkHourlySummary($0) }))
+                if store.workHourlySummary {
+                    Picker("Частота рабочей сводки", selection: Binding(get: { store.workSummaryInterval }, set: { store.setWorkSummaryInterval($0) })) {
+                        ForEach(SummaryInterval.allCases) { Text($0.label).tag($0) }
+                    }
+                }
+            }
+            Group {
+                if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }
+                NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }
+                NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }
+                NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }
+                Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }
+                Button("Настройки iPhone") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                }
+            }
+        }
+    }
     var body: some View {
         NavigationStack {
-            Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) }; if !store.notebook.notes.isEmpty { NavigationLink { NotebookView().toolbar(.visible, for: .navigationBar).navigationTitle("Сохранённые мысли") } label: { Label("Сохранённые мысли", systemImage: "book.closed") } } }; Section("Уведомления") { Toggle("Тихое обновление каждые 30 минут", isOn: Binding(get: { store.hourlyStackRefresh }, set: { store.setHourlyStackRefresh($0) })); Toggle("Рабочие задачи · раз в час", isOn: Binding(get: { store.workHourlySummary }, set: { store.setWorkHourlySummary($0) })); if let notice = store.legacyCleanupNotice { Text(notice).font(typeface.font(.footnote)).foregroundStyle(.secondary) }; NavigationLink { CharacterSettings() } label: { Label("Характер напоминаний", systemImage: "face.smiling") }; NavigationLink { SoundSettings() } label: { Label("Звук уведомлений", systemImage: "bell") }; NavigationLink { RetryDefaultsSettings() } label: { Label("Интервал повторов", systemImage: "timer") }; Button("Разрешить уведомления") { Task { await store.authorizeAndPlan() } }; Button("Настройки iPhone") { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } } }; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")).foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
+            Form { Section { NavigationLink { AppearanceSettings() } label: { Label("Оформление", systemImage: "paintpalette").foregroundStyle(ink) }; if !store.notebook.notes.isEmpty { NavigationLink { NotebookView().toolbar(.visible, for: .navigationBar).navigationTitle("Сохранённые мысли") } label: { Label("Сохранённые мысли", systemImage: "book.closed") } } }; notificationSettings; Section { Toggle("Маленькие приятности", isOn: $dailyDelight) } footer: { Text("Добрая фраза на главном экране, когда выполнены все запланированные дела на сегодня. Без дополнительных уведомлений.") }; Section("О приложении") { Text("Не забыла?"); Text("Версия " + (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")).foregroundStyle(.secondary) } }.scrollContentBackground(.hidden).background { BrandBackground() }.font(typeface.font(.body)).tint(accent).navigationTitle("Настройки").navigationBarTitleDisplayMode(.inline).toolbar(.visible, for: .navigationBar).toolbarBackground(.hidden, for: .navigationBar).toolbar { ToolbarItem(placement: .confirmationAction) { Button("Готово") { dismiss() } } }
         }
     }
 }
@@ -1996,6 +2026,14 @@ struct ReminderEditor: View {
         }
     }
 
+    @ViewBuilder private var priorityField: some View {
+        if reminder.medication {
+            Label("Приоритет: лекарство", systemImage: "bell.badge.fill").foregroundStyle(accent)
+        } else {
+            Toggle("Приоритетное напоминание", isOn: $reminder.priority)
+        }
+    }
+
     @ViewBuilder private var rhythmEditorFields: some View {
                     Section {
                         TextField(reminder.isWork ? "Название задачи" : "О чём напомнить?", text: $reminder.title, axis: .vertical)
@@ -2020,7 +2058,7 @@ struct ReminderEditor: View {
                     if !reminder.isWork {
                         Section {
                             Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
-                            if reminder.automaticRetry { RetryIntervalField(value: $retryText) }
+                            if reminder.automaticRetry { RetryIntervalField(value: $retryText); priorityField }
                         }
                     }
                     Section {
@@ -2061,6 +2099,7 @@ struct ReminderEditor: View {
                     Toggle("Напоминать до выполнения", isOn: $reminder.automaticRetry)
                     if reminder.automaticRetry {
                         RetryIntervalField(value: $retryText)
+                        priorityField
                     }
                 } footer: {
                     Text(reminder.automaticRetry ? "Повторы прекращаются после отметки. На следующую запланированную дату интервал действует снова." : "Без автоматических повторов. Уведомление придёт один раз.")
@@ -2430,7 +2469,7 @@ private struct CharacterSettings: View {
                         .accessibilityAddTraits(store.character == choice ? .isSelected : [])
                 }
             } footer: {
-                Text("Характер применяется при включённом «Менять фразу». Новая формулировка для каждой даты и каждого повтора. 400 сочетаний на характер; затем цикл повторяется.")
+                Text("Для развёрнутых уведомлений с включённым «Менять фразу».")
             }
             Section("Как будет звучать") {
                 Picker("Пример", selection: $medication) {
@@ -2439,10 +2478,14 @@ private struct CharacterSettings: View {
                 }.pickerStyle(.segmented)
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Не забыла?").font(typeface.font(.caption)).foregroundStyle(theme.palette.accent)
-                    Text(sample.body(at: example, character: store.character))
-                        .foregroundStyle(theme.palette.ink)
+                    if store.compactNotices {
+                        Text(sample.title).font(typeface.font(.headline)).foregroundStyle(theme.palette.ink)
+                        Text(sample.compactNotificationBody(at: example == 0 ? 0 : 1, occurrence: sample.start)).foregroundStyle(theme.palette.ink)
+                    } else {
+                        Text(sample.body(at: example, character: store.character)).foregroundStyle(theme.palette.ink)
+                    }
                 }.padding(.vertical, 6)
-                Button("Ещё фраза") { example = (example + 1) % ReminderCharacter.variantCount }
+                Button(store.compactNotices ? "Следующий пример" : "Ещё фраза") { example = (example + 1) % (store.compactNotices ? 2 : ReminderCharacter.variantCount) }
             }
         }.scrollContentBackground(.hidden).background { BrandBackground() }
             .font(typeface.font(.body)).tint(theme.palette.accent)

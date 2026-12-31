@@ -113,7 +113,7 @@ jobs:
           settings = views.split("private struct AppSettingsPage: View", 1)[1].split("struct HomeView: View", 1)[0]
           for long_copy in ("Сводка невыполненных дел без звука каждые 30 минут", "Тихий общий сигнал без названий задач", "Чтобы читать текст на экране блокировки"):
               assert long_copy not in settings
-          for label in ('Toggle("Тихое обновление каждые 30 минут"', 'Toggle("Рабочие задачи · раз в час"', 'Button("Разрешить уведомления")', 'Button("Настройки iPhone")', 'store.setHourlyStackRefresh($0)', 'store.setWorkHourlySummary($0)'):
+          for label in ('Toggle("Тихая сводка личных дел"', 'Toggle("Тихая сводка по работе"', 'Button("Разрешить уведомления")', 'Button("Настройки iPhone")', 'store.setHourlyStackRefresh($0)', 'store.setWorkHourlySummary($0)', 'Toggle("Короткие уведомления"', 'Toggle("Отдельно по задачам"', 'Picker("Частота личной сводки"', 'Picker("Частота рабочей сводки"'):
               assert label in settings
           assert views.count('accessibilityIdentifier("home.settings")') == 2
           assert 'Button { changeIcon("AppIconGlow") }' in views
@@ -152,14 +152,15 @@ jobs:
           assert "content.interruptionLevel = .active" in app
           assert "old.content.interruptionLevel == content.interruptionLevel" in app
           refresh = app.split("private func reconcileHourlyRefresh(", 1)[1].split("func selectTone(", 1)[0]
-          assert "UNTimeIntervalNotificationTrigger(timeInterval: 1800, repeats: true)" in refresh
-          assert "content.sound = nil" in refresh
-          assert "content.interruptionLevel = .active" in refresh
-          assert "content.threadIdentifier = NotificationGrouping.threadID" in refresh
-          assert "identifier: hourlyRefreshID" in refresh
+          assert "StackRefreshMode.offlineDates(first: fire, interval: interval)" in refresh
+          assert "value.sound = nil" in refresh
+          assert "value.interruptionLevel = .active" in refresh
+          assert "value.threadIdentifier = summaryThread" in refresh
+          assert "titles.prefix(5)" in refresh
+          assert "UNTimeIntervalNotificationTrigger(timeInterval: repeats ? interval" in refresh
           assert "categoryIdentifier =" not in refresh
           assert "content.userInfo =" not in refresh
-          assert "$0 != testID && $0 != hourlyRefreshID && $0 != WorkSummaryMode.requestID && !wanted.contains($0)" in app
+          assert "$0 != testID && !personalSummaryIDs.contains($0) && $0 != WorkSummaryMode.requestID && !wanted.contains($0)" in app
           work = app.split("private func reconcileWorkSummary(",1)[1].split("func selectTone(",1)[0]
           model = pathlib.Path("Sources/Model.swift").read_text()
           assert 'static let body = "Есть невыполненные рабочие задачи"' in model
@@ -167,14 +168,17 @@ jobs:
           assert "content.sound = nil" in work and "repeats: true" in work
           assert "content.userInfo =" not in work and "content.categoryIdentifier =" not in work
           assert "await reconcileWorkSummary(workExisting)" in app
-          assert 'Toggle("Рабочие задачи · раз в час"' in views
+          assert 'Toggle("Тихая сводка по работе"' in views
+          assert 'Toggle("Приоритетное напоминание"' in views and views.count("priorityField") == 3
+          assert "priorityBudget" in model and "priorityQueues" in model
+          assert "compactNotificationBody" in model and "r.compactNotificationBody" in app
+          assert "NotificationGrouping.taskThreadID(r.id)" in app
           assert "await reconcileHourlyRefresh(existing, plan: plan)" in app
           assert "StackRefreshMode.resolve(reminders" in refresh
           assert "if mode == .off" in refresh
-          assert "removePendingNotificationRequests(withIdentifiers: [hourlyRefreshID])" in refresh
-          assert "removeDeliveredNotifications(withIdentifiers: [hourlyRefreshID])" in refresh
-          assert "repeats: false" in refresh
-          assert "let plan = Planner.plan(snapshot, now: Date())" in app
+          assert "removePendingNotificationRequests(withIdentifiers: personalSummaryIDs)" in refresh
+          assert "removeDeliveredNotifications(withIdentifiers: personalSummaryIDs)" in refresh
+          assert "let plan = Planner.plan(snapshot, now: Date(), limit: 58)" in app
           assert "requestFullAccessToReminders" not in app
           assert "requestAccess(to: .reminder)" not in app
           assert "syncNativeReminders" not in app
@@ -232,8 +236,17 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.34"
-              assert info["CFBundleVersion"] == "64"
+              assert info["CFBundleShortVersionString"] == "0.10.35"
+              assert info["CFBundleVersion"] == "65"
+              import subprocess, tempfile, pathlib
+              for language in ("ru", "en"):
+                  data = ipa.read(root + language + ".lproj/InfoPlist.strings")
+                  with tempfile.TemporaryDirectory() as tmp:
+                      strings = pathlib.Path(tmp) / "InfoPlist.strings"
+                      strings.write_bytes(data)
+                      localized = plistlib.loads(subprocess.check_output(["plutil", "-convert", "xml1", "-o", "-", str(strings)]))
+                      assert localized["CFBundleDisplayName"] == "Не забыла?"
+                      assert localized["CFBundleName"] == "Не забыла?"
               assert info.get("NSFaceIDUsageDescription"), "Missing Face ID usage description"
               assert info.get("NSRemindersFullAccessUsageDescription"), "Missing EventKit full access usage description"
               assert info.get("NSRemindersUsageDescription"), "Missing legacy EventKit usage description"

@@ -912,3 +912,49 @@ paused60.pausedPeriods = [ReminderPause(from: dt(28,0), through: dt(28,23), cale
 check(summary60([paused60], summaryNow60) == .waiting(dt(27,17)), "60: planned future pause prevents an endless background repeat")
 check(!WorkSummaryMode.hasOpen([paused60], now: dt(28,18), calendar: c), "60: paused work not actionable")
 check(summary60([paused60], dt(28,18)) == .waiting(dt(29,16)), "60: pause excludes notification time")
+
+
+// Build 65: priorities reserve near-term retries even with a crowded queue.
+var med65 = Reminder()
+med65.medication = true; med65.automaticRetry = true; med65.retryMinutes = 30
+med65.title = "Принять таблетку"; med65.rule = .daily; med65.start = dt(27,8)
+let now65 = dt(27,7,59)
+let other65: [Reminder] = (0..<18).map { offset in
+    var task = Reminder()
+    task.title = "Дело \(offset)"
+    task.start = dt(27,8).addingTimeInterval(Double(offset * 60))
+    task.rule = .daily; task.automaticRetry = true
+    return task
+}
+let busy65 = Planner.plan([med65] + other65, now: now65, calendar:c, limit:58)
+check(busy65.count <= 58 && Set(busy65.map(\.id)).count == busy65.count, "65: busy queue stays within reserved capacity")
+for i in 0...23 {
+    check(busy65.contains { $0.reminderID == med65.id && $0.fire == med65.start.addingTimeInterval(Double(i * 1800)) }, "65: medication half-hour retry \(i) reserved")
+}
+check(other65.allSatisfy { task in busy65.contains { $0.reminderID == task.id && $0.fire == task.start } }, "65: other tasks keep first alerts")
+med65.completed[med65.key(med65.start)] = dt(27,9)
+check(!Planner.plan([med65] + other65, now:dt(27,9), calendar:c, limit:58).contains { $0.reminderID == med65.id && $0.occurrence == med65.start }, "65: completion stops every retry of that medication occurrence")
+var urgent65 = Reminder()
+urgent65.title = "Оплатить счёт"; urgent65.start = dt(27,8); urgent65.automaticRetry = true
+urgent65.retryMinutes = 30; urgent65.priority = true
+let dec65 = try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(urgent65))
+check(dec65.priority && dec65.retryMinutes == 30, "65: optional priority persists without changing interval")
+check(Planner.plan([urgent65] + other65, now:now65, calendar:c, limit:58).contains { $0.reminderID == urgent65.id && $0.fire == dt(27,14) }, "65: ordinary priority protects later retries")
+check(NotificationGrouping.taskThreadID(med65.id) != NotificationGrouping.taskThreadID(urgent65.id), "65: task groups distinct")
+check(med65.compactNotificationBody(at: 0, occurrence: med65.start, calendar:c) == "Пора принять лекарство.", "65: compact first dose text")
+check(med65.compactNotificationBody(at: 1, occurrence: med65.start, calendar:c) == "Уже приняла?", "65: compact repeat dose text")
+urgent65.setNote("Договор № 18", on: urgent65.start, calendar:c)
+check(urgent65.compactNotificationBody(at: 0, occurrence: urgent65.start, calendar:c).contains("Договор № 18"), "65: compact text preserves notes")
+check(SummaryInterval.hour.seconds == 3600 && SummaryInterval.twoHours.seconds == 7200, "65: independent summary interval choices")
+check(StackRefreshMode.resolve([urgent65], enabled: true, now: dt(27,7), nextFire: refreshDue, calendar:c, interval:3600) == .waiting(dt(27,9)), "65: personal hourly first follow-up")
+check(StackRefreshMode.offlineDates(first: dt(27,9), interval: 3600) == [dt(27,9),dt(27,10),dt(27,11),dt(27,12)], "65: four offline follow-ups instead of one")
+check(WorkSummaryMode.resolve([future60], enabled: true, now: summaryNow60, calendar:c, repeatInterval:7200) == .waiting(dt(28,20)), "65: independent custom work interval")
+
+let distant65: [Reminder] = (0..<70).map { offset in
+    var task = Reminder()
+    task.title = "Будущее \(offset)"
+    task.start = dt(27,8).addingTimeInterval(Double((offset + 2) * 86400))
+    return task
+}
+let congested65 = Planner.plan([urgent65] + distant65, now:now65, calendar:c, limit:58)
+check(congested65.contains { $0.reminderID == urgent65.id && $0.fire == dt(27,14) }, "65: distant alerts never crowd out active priority")
