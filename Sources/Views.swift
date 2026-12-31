@@ -486,6 +486,9 @@ struct HomeView: View {
     @State private var section: ReminderSection = .all
     @State private var showSections = false
     @State private var expandedToday: UUID?
+    @State private var notificationFocus: NotificationDestination?
+    @State private var workNavigationID = UUID()
+    @State private var notificationScrollID = UUID()
     private var currentSection: ReminderSection { showSections ? section : .today }
     var body: some View {
         NavigationStack {
@@ -493,7 +496,7 @@ struct HomeView: View {
                 if showNotes {
                     PersonalNotesView(notes: notesStore)
                 } else if showWork {
-                    WorkPlannerView()
+                    WorkPlannerView().id(workNavigationID)
                 } else if showShopping {
                     ShoppingListView()
                 } else if showCalendar {
@@ -508,7 +511,9 @@ struct HomeView: View {
                                 }
                                 if let warning = store.warning { Text(warning).font(typeface.font(.footnote)).foregroundStyle(.orange) }
                                 TimelineView(.periodic(from: .now, by: 30)) { context in
-                                    if showSections {
+                                    if let notificationFocus, !showSections {
+                                        notificationPage(notificationFocus, now: context.date)
+                                    } else if showSections {
                                         dashboard(now: context.date)
                                     } else {
                                         let day = homeDay(now: context.date)
@@ -524,11 +529,14 @@ struct HomeView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
-                            guard !showSections, abs(value.translation.width) > 65,
+                            guard notificationFocus == nil, !showSections, abs(value.translation.width) > 65,
                                   abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
                             shiftHomeDay(value.translation.width < 0 ? 1 : -1)
                         })
                         .onChange(of: selectedHomeDay) { _ in
+                            proxy.scrollTo("home-day-top", anchor: .top)
+                        }
+                        .onChange(of: notificationScrollID) { _ in
                             proxy.scrollTo("home-day-top", anchor: .top)
                         }
                     }
@@ -562,6 +570,7 @@ struct HomeView: View {
                             resetHomeDay()
                         }
                         navigationItem("Календарь", symbol: .calendar, selected: showCalendar) {
+                            notificationFocus = nil
                             showNotes = false
                             notesStore.lock()
                             showWork = false
@@ -570,6 +579,7 @@ struct HomeView: View {
                             showCalendar = true
                         }
                         navigationItem("Разделы", symbol: .sections, selected: showSections && !showShopping) {
+                            notificationFocus = nil
                             showNotes = false
                             notesStore.lock()
                             showWork = false
@@ -578,6 +588,7 @@ struct HomeView: View {
                             showSections = true
                         }
                         navigationItem("Покупки", symbol: .shopping, selected: showShopping) {
+                            notificationFocus = nil
                             showNotes = false
                             notesStore.lock()
                             showWork = false
@@ -586,6 +597,7 @@ struct HomeView: View {
                             showShopping = true
                         }
                         navigationItem("Работа", symbol: .work, selected: showWork) {
+                            notificationFocus = nil
                             showNotes = false
                             notesStore.lock()
                             showSections = false
@@ -594,6 +606,7 @@ struct HomeView: View {
                             showWork = true
                         }
                         navigationItem("Заметки", symbol: .notes, selected: showNotes) {
+                            notificationFocus = nil
                             showSections = false
                             showShopping = false
                             showCalendar = false
@@ -611,6 +624,16 @@ struct HomeView: View {
                     .background(paper.opacity(0.94))
             }.background { BrandBackground() }.toolbar(.hidden, for: .navigationBar)
         }.font(typeface.font(.body)).preferredColorScheme(.light)
+        // The shared request remains pending until this view exists, including a cold launch.
+        // Do not discard an unsaved personal editor; navigate once it is closed.
+        .task(id: store.notificationNavigation?.id) { handleNotificationNavigation() }
+        .onChange(of: showAdd) { _ in handleNotificationNavigation() }
+        .onChange(of: draft?.id) { _ in handleNotificationNavigation() }
+        .onChange(of: dateDraft?.id) { _ in handleNotificationNavigation() }
+        .onChange(of: confirmClearHistory) { _ in handleNotificationNavigation() }
+        .onChange(of: historyToDelete?.id) { _ in handleNotificationNavigation() }
+        .onChange(of: historyToRestore?.id) { _ in handleNotificationNavigation() }
+        .onChange(of: archiveToDelete?.id) { _ in handleNotificationNavigation() }
         .sheet(isPresented: $showAdd) { ReminderEditor(reminder: newReminder()) }
         .alert("Удалить все выполненные?", isPresented: $confirmClearHistory) {
             Button("Удалить все", role: .destructive) { Task { await store.clearCompletedPersonalHistory() } }
@@ -642,6 +665,67 @@ struct HomeView: View {
             AppSettingsPage().environmentObject(store)
         }
     }
+    private func handleNotificationNavigation() {
+        guard let request = store.notificationNavigation,
+              !showAdd, draft == nil, dateDraft == nil,
+              !confirmClearHistory, historyToDelete == nil, historyToRestore == nil, archiveToDelete == nil else { return }
+        showSettings = false
+        notesStore.lock()
+        showNotes = false
+        showShopping = false
+        showCalendar = false
+        showSections = false
+        showWork = request.destination == .work
+        selectedHomeDay = nil
+        expandedToday = nil
+        notificationFocus = nil
+        switch request.destination {
+        case .work:
+            // Reset to today's daily planner (including overdue work), even if
+            // the Work tab was already displaying a different month.
+            workNavigationID = UUID()
+        case .settings:
+            showSettings = true
+        case .personalSummary, .reminder:
+            notificationFocus = request.destination
+            notificationScrollID = UUID()
+        }
+        store.consumeNotification(request)
+    }
+
+    @ViewBuilder private func notificationPage(_ destination: NotificationDestination, now: Date) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button { resetHomeDay() } label: {
+                Label("К сегодняшним делам", systemImage: "chevron.left")
+                    .font(typeface.font(.subheadline)).foregroundStyle(accent)
+            }.buttonStyle(.plain)
+            switch destination {
+            case .personalSummary:
+                Text("Невыполненные личные дела").font(typeface.font(.title3, weight: .medium)).foregroundStyle(ink)
+                let entries = StackRefreshMode.openEntries(store.reminders, now: now)
+                if entries.isEmpty {
+                    Text("Всё выполнено или отложено.").foregroundStyle(.secondary)
+                }
+                ForEach(entries) { entry in
+                    reminderCard(entry.reminder, now: now, focusDue: entry.due)
+                }
+            case .reminder(let id, let due):
+                Text("Напоминание").font(typeface.font(.title3, weight: .medium)).foregroundStyle(ink)
+                if let entry = NotificationDestination.exactEntry(store.reminders, id: id, due: due, now: now) {
+                    if entry.completed {
+                        browsedDayRow(entry, now: now)
+                    } else {
+                        reminderCard(entry.reminder, now: now, focusDue: entry.due)
+                    }
+                } else {
+                    Text("Это уведомление больше неактуально.").foregroundStyle(.secondary)
+                }
+            default:
+                EmptyView()
+            }
+        }
+    }
+
     private var rhythmToolbar: some View {
         HStack(spacing: 2) {
             HStack(spacing: 5) {
@@ -651,6 +735,7 @@ struct HomeView: View {
             Spacer(minLength: 4)
             if !showNotes && !showWork && !showShopping && !showCalendar {
                 Button {
+                    notificationFocus = nil
                     showSections.toggle()
                     if showSections { section = .all }
                 } label: {
@@ -673,6 +758,7 @@ struct HomeView: View {
     }
 
     private func selectRhythmTab(_ index: Int) {
+        notificationFocus = nil
         if index != 4 { notesStore.lock() }
         showNotes = index == 4
         showWork = index == 2
@@ -716,6 +802,7 @@ struct HomeView: View {
     }
 
     private func resetHomeDay() {
+        notificationFocus = nil
         withAnimation(.easeInOut(duration: 0.18)) {
             selectedHomeDay = nil
             expandedToday = nil
@@ -1229,12 +1316,12 @@ struct HomeView: View {
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(section == kind ? .isSelected : [])
     }
-    private func reminderCard(_ r: Reminder, now: Date) -> some View {
-        let section = currentSection
+    private func reminderCard(_ r: Reminder, now: Date, focusDue: Date? = nil) -> some View {
+        let section = focusDue == nil ? currentSection : .all
         let open = r.openOccurrences(at: now)
         let day = Calendar.current.startOfDay(for: now)
         let tomorrow = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? now
-        let due = section == .overdue ? open.last(where: { r.displayDate($0) < day }) : section == .today ? open.last(where: { r.displayDate($0) >= day }) : section == .upcoming ? nil : open.last
+        let due = focusDue ?? (section == .overdue ? open.last(where: { r.displayDate($0) < day }) : section == .today ? open.last(where: { r.displayDate($0) >= day }) : section == .upcoming ? nil : open.last)
         let candidate = store.nextDue(r, now: section == .upcoming ? tomorrow : now)
         let next = section == .today ? candidate.flatMap { $0 < tomorrow ? $0 : nil } : candidate
         let nextOriginal = next.flatMap { date in

@@ -127,7 +127,7 @@ jobs:
           assert 'rhythmWeek(day, now: now)' in views
           assert 'rhythmProgress(completed: finished.count, total: ordered.count)' in views
           planner = views.split("private struct WorkPlannerView: View", 1)[1].split("private struct ReminderCalendarView", 1)[0]
-          assert "WorkPlannerView()" in views and 'navigationItem("Мысли"' not in views
+          assert "WorkPlannerView().id(workNavigationID)" in views and 'navigationItem("Мысли"' not in views
           assert "workPlaceholder" not in views and "showNotebook" not in views
           assert 'navigationItem("Заметки", symbol: .notes, selected: showNotes)' in views
           assert "if !theme.isRhythm && !showNotes && !showWork && !showSections && !showShopping" in views
@@ -168,6 +168,12 @@ jobs:
           assert "content.sound = nil" in work and "repeats: true" in work
           assert "content.userInfo =" not in work and "content.categoryIdentifier =" not in work
           assert "await reconcileWorkSummary(workExisting)" in app
+          assert "UNNotificationDefaultActionIdentifier" in app
+          assert "NotificationDestination.resolve(" in app and "openNotification(destination)" in app
+          assert ".task(id: store.notificationNavigation?.id)" in views
+          assert "store.consumeNotification(request)" in views
+          assert "showWork = request.destination == .work" in views
+          assert "NotificationDestination.exactEntry" in views and "StackRefreshMode.openEntries" in views
           assert 'Toggle("Тихая сводка по работе"' in views
           assert 'Toggle("Приоритетное напоминание"' in views and views.count("priorityField") == 3
           assert "priorityBudget" in model and "priorityQueues" in model
@@ -236,8 +242,8 @@ jobs:
               assert info["CFBundleDisplayName"] == "NeZabyla", "AltStore requires ASCII app name"
               assert info["CFBundleName"] == "NeZabyla", "AltStore requires ASCII bundle name"
               assert info["CFBundleIdentifier"] == "com.nezabyla.prototype"
-              assert info["CFBundleShortVersionString"] == "0.10.35"
-              assert info["CFBundleVersion"] == "65"
+              assert info["CFBundleShortVersionString"] == "0.10.36"
+              assert info["CFBundleVersion"] == "66"
               import subprocess, tempfile, pathlib
               for language in ("ru", "en"):
                   data = ipa.read(root + language + ".lproj/InfoPlist.strings")

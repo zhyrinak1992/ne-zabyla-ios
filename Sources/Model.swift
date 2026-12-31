@@ -756,19 +756,28 @@ enum SummaryInterval: Int, CaseIterable, Identifiable {
 }
 enum StackRefreshMode: Equatable {
     static let threadID = "nezabyla.personal-summary"
+    static let requestID = "nezabyla.hourly-stack-refresh"
     static let offlineCount = 4
+    static var requestIDs: [String] {
+        [requestID] + (1...offlineCount).map { requestID + ".\($0)" }
+    }
     static func offlineDates(first: Date, interval: TimeInterval) -> [Date] {
         (0..<offlineCount).map { first.addingTimeInterval(Double($0) * interval) }
     }
     case off
     case repeating
     case waiting(Date)
+    static func openEntries(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> [CalendarReminderEntry] {
+        reminders.compactMap { r in
+            guard r.sendsNotifications, r.enabled, !r.archived,
+                  let due = r.openOccurrences(at: now, calendar: c).last(where: {
+                      (r.snoozed[r.key($0)] ?? r.displayDate($0, calendar: c)) <= now
+                  }) else { return nil }
+            return CalendarReminderEntry(reminder: r, due: due, date: r.displayDate(due, calendar: c))
+        }
+    }
     static func openTitles(_ reminders: [Reminder], now: Date, calendar c: Calendar = .current) -> [String] {
-        reminders.filter { r in
-            r.sendsNotifications && r.enabled && !r.archived && r.openOccurrences(at: now, calendar: c).contains { due in
-                (r.snoozed[r.key(due)] ?? r.displayDate(due, calendar: c)) <= now
-            }
-        }.map { $0.title }
+        openEntries(reminders, now: now, calendar: c).map { $0.reminder.title }
     }
     static func resolve(_ reminders: [Reminder], enabled: Bool, now: Date, nextFire: Date?, calendar c: Calendar = .current, interval: TimeInterval = 1800) -> Self {
         guard enabled else { return .off }
@@ -842,6 +851,34 @@ enum WorkSummaryMode: Equatable {
         }
         return next.map(Self.waiting) ?? .off
     }
+}
+
+// Navigation is independent of notification actions and the selected app tab.
+enum NotificationDestination: Equatable {
+    case work, personalSummary, reminder(UUID, Date), settings
+
+    static func resolve(identifier: String, title: String, reminderID: String?, dueSeconds: Double?) -> Self? {
+        if identifier == WorkSummaryMode.requestID || title == "Не забыла? · Работа" { return .work }
+        if StackRefreshMode.requestIDs.contains(identifier) { return .personalSummary }
+        if identifier == "nezabyla.sound-test" { return .settings }
+        guard let raw = reminderID, let id = UUID(uuidString: raw),
+              let seconds = dueSeconds, seconds.isFinite else { return nil }
+        return .reminder(id, Date(timeIntervalSince1970: seconds))
+    }
+
+    // An old alert must never select a different occurrence, especially a dose.
+    static func exactEntry(_ reminders: [Reminder], id: UUID, due: Date, now: Date, calendar c: Calendar = .current) -> CalendarReminderEntry? {
+        guard let r = reminders.first(where: { $0.id == id }), !r.isWork,
+              !(r.hiddenCompletionKeys ?? []).contains(r.key(due)) else { return nil }
+        let completed = r.visibleCompletions[r.key(due)] != nil
+        let stillOpen = r.openOccurrences(at: now, calendar: c).contains { r.key($0) == r.key(due) }
+        guard completed || stillOpen else { return nil }
+        return CalendarReminderEntry(reminder: r, due: due, date: r.displayDate(due, calendar: c))
+    }
+}
+struct NotificationNavigationRequest: Equatable, Identifiable {
+    let id = UUID()
+    let destination: NotificationDestination
 }
 
 // Only delivered retries of the same occurrence are duplicates.

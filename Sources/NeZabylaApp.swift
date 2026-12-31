@@ -10,6 +10,13 @@ import EventKit
     @Published private(set) var notebook = ThoughtNotebook()
     @Published private(set) var shopping = ShoppingList()
     @Published private(set) var shoppingAvailable = true
+    @Published private(set) var notificationNavigation: NotificationNavigationRequest?
+    func openNotification(_ destination: NotificationDestination) {
+        notificationNavigation = NotificationNavigationRequest(destination: destination)
+    }
+    func consumeNotification(_ request: NotificationNavigationRequest) {
+        if notificationNavigation?.id == request.id { notificationNavigation = nil }
+    }
     private var notebookReadable = true
     private var remindersReadable = true
     private let legacyMirrorMapKey = "nativeReminders.mirrors.v1"
@@ -75,10 +82,8 @@ import EventKit
     }
     @Published private(set) var soundPermission: UNNotificationSetting = .notSupported
     private let testID = "nezabyla.sound-test"
-    private let hourlyRefreshID = "nezabyla.hourly-stack-refresh"
-    private var personalSummaryIDs: [String] {
-        [hourlyRefreshID] + (1...StackRefreshMode.offlineCount).map { hourlyRefreshID + ".\($0)" }
-    }
+    private let hourlyRefreshID = StackRefreshMode.requestID
+    private var personalSummaryIDs: [String] { StackRefreshMode.requestIDs }
     @Published private(set) var personalSummaryInterval = SummaryInterval.load(SummaryInterval.personalKey)
     @Published private(set) var workSummaryInterval = SummaryInterval.load(SummaryInterval.workKey)
     @Published private(set) var compactNotices = UserDefaults.standard.object(forKey: "notifications.compactNotices") as? Bool ?? true
@@ -736,6 +741,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return notification.request.content.sound == nil ? [.banner, .list] : [.banner, .list, .sound]
     }
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let request = response.notification.request
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            if let destination = NotificationDestination.resolve(
+                identifier: request.identifier, title: request.content.title,
+                reminderID: request.content.userInfo["reminder"] as? String,
+                dueSeconds: request.content.userInfo["due"] as? Double
+            ) {
+                await ReminderStore.shared.openNotification(destination)
+                await ReminderStore.shared.replan()
+            }
+            return
+        }
         if await ReminderStore.shared.isPersonalSummary(response.notification.request.identifier) {
             await ReminderStore.shared.replan()
             return

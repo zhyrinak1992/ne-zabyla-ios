@@ -958,3 +958,26 @@ let distant65: [Reminder] = (0..<70).map { offset in
 }
 let congested65 = Planner.plan([urgent65] + distant65, now:now65, calendar:c, limit:58)
 check(congested65.contains { $0.reminderID == urgent65.id && $0.fire == dt(27,14) }, "65: distant alerts never crowd out active priority")
+
+ 
+// Build 66: notification taps route by identifiers, not current UI or titles.
+let route66 = NotificationDestination.resolve(identifier: WorkSummaryMode.requestID, title: "Работа", reminderID: nil, dueSeconds: nil)
+check(route66 == .work, "66: work summary opens Work")
+check(NotificationDestination.resolve(identifier: "legacy", title: "Не забыла? · Работа", reminderID: nil, dueSeconds: nil) == .work, "66: legacy work alert opens Work")
+for id in StackRefreshMode.requestIDs {
+    check(NotificationDestination.resolve(identifier: id, title: "Осталось дел: 2", reminderID: nil, dueSeconds: nil) == .personalSummary, "66: all personal summary variants route")
+}
+check(NotificationDestination.resolve(identifier: "nezabyla.sound-test", title: "", reminderID: nil, dueSeconds: nil) == .settings, "66: test notification opens settings")
+var task66 = Reminder(); task66.title = "Дело"; task66.start = dt(26,8); task66.rule = .daily
+let due66 = task66.start
+let routeTask66 = NotificationDestination.resolve(identifier: "task", title: task66.title, reminderID: task66.id.uuidString, dueSeconds: due66.timeIntervalSince1970)
+check(routeTask66 == .reminder(task66.id, due66), "66: individual tap preserves exact occurrence")
+check(NotificationDestination.exactEntry([task66], id: task66.id, due: due66, now: dt(27,10), calendar: c)?.due == due66, "66: selects older open occurrence rather than today's newer one")
+check(NotificationDestination.exactEntry([], id: task66.id, due: due66, now: dt(27,10), calendar: c) == nil, "66: deleted reminder is not recreated")
+check(NotificationDestination.resolve(identifier: "unknown", title: "", reminderID: "bad", dueSeconds: nil) == nil, "66: unknown alert does not navigate")
+task66.completed[task66.key(due66)] = dt(26,10)
+check(NotificationDestination.exactEntry([task66], id: task66.id, due: due66, now: dt(27,10), calendar: c)?.completed == true, "66: completed original occurrence remains read-only")
+check(StackRefreshMode.openEntries([task66], now: dt(27,10), calendar: c).first?.due == dt(27,8), "66: summary selects only open due entries")
+var med66 = Reminder(); med66.start = dt(26,8); med66.rule = .daily; med66.medication = true
+check(NotificationDestination.exactEntry([med66], id: med66.id, due: med66.start, now: dt(27,10), calendar: c) == nil, "66: stale medication alert cannot select today's dose")
+check(NotificationNavigationRequest(destination: .work).id != NotificationNavigationRequest(destination: .work).id, "66: repeated taps each have a new identity")
